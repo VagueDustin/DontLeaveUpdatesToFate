@@ -1,6 +1,6 @@
 {
   "name": "dont-leave-updates-to-fate",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "private": true,
   "desktopName": "dont-leave-updates-to-fate.desktop",
   "description": "Scan every package manager on your machine and update what has fallen behind. Provided by VagueDustin Enterprises.",

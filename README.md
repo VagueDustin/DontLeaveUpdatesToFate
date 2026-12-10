@@ -709,6 +709,42 @@ None of it is speculative hardening; each fix has a specific thing that went wro
 
 ---
 
+### 1.9.0: 2026-12-09
+
+**The Linux app: Fedora, Arch and CachyOS.**
+
+The app now runs natively on Linux as well as on Windows and macOS, aimed at Fedora and at Arch and
+its relatives. Sources appear when their package manager is installed and owns the system, not by
+distro name: dnf (dnf5), pacman, the AUR through paru or yay, Flatpak and firmware (fwupd), plus the
+language managers. Downloads are an rpm, an Arch package and an AppImage; see [Linux](#linux).
+
+**Administrator rights through the desktop's own dialog.** Each privileged command asks through polkit
+(`pkexec`). The app never runs as root. A running root transaction is never killed by Cancel or a
+timeout, and the app will not quit under one unless you confirm "Quit anyway".
+
+**pacman upgrades the whole system or nothing.** Arch and CachyOS get one "Full system upgrade" row,
+always `pacman -Syu`. If it fails, the AUR packages in the same run are skipped rather than built
+against a half-updated system. AUR and firmware rows are chosen by hand only, never by "Select all".
+
+**Signing keys are refused by default.** A new repository or packager key stops the update and says how
+to accept it in a terminal. Settings › New signing keys can accept and log them instead. A scan never
+imports a key. dnf's `assumeyes` setting in `/etc/dnf/dnf.conf` is turned off for the app's own upgrade,
+so it cannot accept a key on the app's behalf.
+
+**What the distro owns is left alone.** pip packages in the distro's Python and npm or pnpm globals under
+`/usr/lib/node_modules` are not listed, and the log says how many were left out: on a fully current
+Fedora desktop the first build listed 40 such rows as held, with nothing any action could do about them.
+A virtual environment, whose `python` links to the distro's, counts as yours. pip never gets
+`--break-system-packages`.
+
+**Updates on Linux.** The AppImage replaces itself. The rpm and Arch copies download and verify the new
+package, then show the command that installs it. A Linux update with no published checksum is refused.
+
+For Windows and macOS this release changes nothing you will see, apart from Electron 43.8.13 with its
+Chromium and Node security fixes.
+
+---
+
 ### 1.8.1: 2026-11-27
 
 **An update only counts once its manager stops offering it.**
