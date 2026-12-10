@@ -8,7 +8,7 @@ import { app } from 'electron';
 
 import { runCommand } from '../exec.js';
 import { takeAppCensusIn } from './mac-apps.js';
-import { readLoginShellEnv } from './mac-env.js';
+import { readLoginShellEnv } from './login-env.js';
 import { diffBrokenShortcuts } from '../shortcuts.js';
 import { revealWithShell } from './reveal.js';
 import type { PlatformServices } from './types.js';

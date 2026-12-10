@@ -16,9 +16,9 @@ describe('linuxPlatform', () => {
     expect(linuxPlatform.elevation.kind).toBe('polkit');
   });
 
-  it('has no login shell environment and an empty census until later tasks fill them in', async () => {
-    expect(await linuxPlatform.loginShellEnv()).toBeNull();
-    expect((await linuxPlatform.takeAppCensus()).size).toBe(0);
+  it('wires the login shell, the launcher census and the shared diff', async () => {
+    expect(typeof linuxPlatform.loginShellEnv).toBe('function');
+    expect(await linuxPlatform.takeAppCensus()).toBeInstanceOf(Map);
     expect(linuxPlatform.diffBrokenApps(new Map(), new Map())).toEqual([]);
   });
 });

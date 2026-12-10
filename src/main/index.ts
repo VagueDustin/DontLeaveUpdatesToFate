@@ -24,7 +24,7 @@ import type {
   UpdateState,
 } from '../shared/types.js';
 import { platform } from './platform/index.js';
-import { fallbackEnv } from './platform/mac-env.js';
+import { fallbackEnv } from './platform/login-env.js';
 import { clearResolveCache } from './exec.js';
 import { LogStore, suggestedLogName } from './logstore.js';
 import { SelfUpdater, type SelfUpdaterDeps } from './self-update.js';
@@ -114,15 +114,15 @@ app.on('second-instance', () => {
  * from the outside "nothing happened". This is a few bytes per launch and answers "why did it not open".
  */
 /**
- * macOS: take PATH and the managers' variables from the login shell, or from a fixed list of the
- * usual locations, before anything probes for a binary. A no-op on Windows.
+ * macOS and Linux: take PATH and the managers' variables from the login shell, or from a fixed list of
+ * the usual locations, before anything probes for a binary. A no-op on Windows.
  */
 async function adoptShellEnvironment(): Promise<void> {
-  if (platform.id !== 'mac') return;
+  if (platform.id === 'windows') return;
   // A hard ceiling, whatever the shell does: startup never waits more than 3.5 seconds on it.
   const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_500).unref());
   const fromShell = await Promise.race([platform.loginShellEnv().catch(() => null), deadline]);
-  Object.assign(process.env, fromShell ?? fallbackEnv(homedir(), process.env));
+  Object.assign(process.env, fromShell ?? fallbackEnv(homedir(), process.env, platform.id));
   clearResolveCache();
   trace(`startup: envSource=${fromShell ? 'login-shell' : 'fallback'}`);
 }
