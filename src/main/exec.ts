@@ -287,6 +287,14 @@ export interface CommandResult {
    * own answers (dialog dismissed, no dialog available) rather than the package manager's.
    */
   viaPkexec?: boolean;
+  /**
+   * Set by a provider that read the transcript and knows why a failed command failed, in a sentence
+   * fit for the row (dnf: which signing key was refused, and how to accept it). Not retryable: the
+   * same command would fail the same way.
+   */
+  failureDetail?: string;
+  /** Set by a provider after a successful command when the system must restart to finish (dnf). */
+  restartPending?: boolean;
 }
 
 /** Quote for a `cmd.exe /c` verbatim command line. Safe because `"` can never appear in an arg. */

@@ -163,6 +163,11 @@ export interface BuildItemInput {
   deliberate?: boolean;
   /** softwareupdate only: its labels contain spaces and must be passed back verbatim. */
   allowSpaces?: boolean;
+  /**
+   * The manager compared the versions itself, by rules the generic comparison does not know (rpm's
+   * `~` sorts before a release), so a row it lists is not second-guessed as "not newer".
+   */
+  trustNewer?: boolean;
 }
 
 /**
@@ -170,7 +175,8 @@ export interface BuildItemInput {
  *
  * Three rejections happen here, in one place, so no adapter can forget one:
  *  - an id that would be unsafe to hand back to a CLI,
- *  - a row whose "available" version is not actually newer than what is installed,
+ *  - a row whose "available" version is not actually newer than what is installed (unless the
+ *    manager vouches for it, `trustNewer`),
  *  - a row with no usable version on either side.
  */
 export function buildItem(input: BuildItemInput): UpdateItem | null {
@@ -183,7 +189,7 @@ export function buildItem(input: BuildItemInput): UpdateItem | null {
   if (available.length === 0) return null;
 
   const uncertain = current.length === 0 || /^unknown$/i.test(current) || current.startsWith('<');
-  if (!uncertain && !isRealUpgrade(current, available)) return null;
+  if (!uncertain && !input.trustNewer && !isRealUpgrade(current, available)) return null;
 
   const environment = input.environment ?? null;
 

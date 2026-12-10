@@ -1058,7 +1058,8 @@ export class Session {
  * has ever created a .lnk. Only the three that run real Windows installers are worth the census.
  */
 // On a Mac the census checks /Applications, which only cask and App Store updates replace.
-const SHORTCUT_WRITING_PROVIDERS = new Set<ProviderId>(['winget', 'chocolatey', 'scoop', 'brew-cask', 'mas']);
+// On Linux the census reads the launcher directories, which rpm packages install into.
+const SHORTCUT_WRITING_PROVIDERS = new Set<ProviderId>(['winget', 'chocolatey', 'scoop', 'brew-cask', 'mas', 'dnf']);
 
 function touchesShortcuts(items: readonly UpdateItem[]): boolean {
   return items.some((item) => SHORTCUT_WRITING_PROVIDERS.has(item.provider));
@@ -1217,7 +1218,14 @@ function classify(provider: ProviderId, result: CommandResult): Verdict {
     if (outcome === 'declined') return { status: 'failed', detail: PKEXEC_DECLINED, retryable: true };
     if (outcome === 'unavailable') return { status: 'failed', detail: PKEXEC_UNAVAILABLE, retryable: false };
   }
-  if (result.code === 0) return { status: 'success', detail: provider === 'winget' ? installNote(result) : null };
+  if (result.code === 0) {
+    if (result.restartPending) {
+      return { status: 'success', detail: 'Updated. Restart the computer to finish.', restartPending: true };
+    }
+    return { status: 'success', detail: provider === 'winget' ? installNote(result) : null };
+  }
+  // The provider read the transcript and knows the cause; the same command would fail the same way.
+  if (result.failureDetail) return { status: 'failed', detail: result.failureDetail, retryable: false };
 
   if (result.code !== null && REBOOT_CODES.has(result.code)) {
     return { status: 'success', detail: 'Updated. Windows needs a restart to finish.', restartPending: true };
@@ -1415,4 +1423,4 @@ export function orderForRun<T extends { provider: ProviderId }>(items: readonly 
   ];
 }
 
-export const __test = { hresultOf, classify, WINGET_CODES };
+export const __test = { hresultOf, classify, WINGET_CODES, touchesShortcuts };

@@ -20,6 +20,7 @@ export const PROVIDER_IDS = [
   'brew-cask',
   'mas',
   'softwareupdate',
+  'dnf',
   'uv-tool',
   'uv-python',
   'npm',

@@ -1,0 +1,301 @@
+Repo ID              : claude-desktop-unofficial
+Name                 : Claude Desktop (unofficial packaging) for Fedora/RHEL
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 3600 seconds (last: unknown)
+Skip if unavailable  : true
+Config file          : /etc/yum.repos.d/claude-desktop-unofficial.repo
+URLs                 : 
+  Base URL           : https://pkg.claude-desktop-debian.dev/rpm/x86_64
+OpenPGP              : 
+  Keys               : https://pkg.claude-desktop-debian.dev/KEY.gpg
+  Verify repodata    : true
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 0
+  Total packages     : 0
+  Size               : 0.0   B
+  Revision           : 
+  Updated            : 1970-01-01 00:00:00
+
+Repo ID              : copr:copr.fedorainfracloud.org:imput:helium
+Name                 : Copr repo for helium owned by imput
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 172800 seconds (last: 2026-12-10 02:56:39)
+Skip if unavailable  : true
+Config file          : /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:imput:helium.repo
+URLs                 : 
+  Base URL           : https://download.copr.fedorainfracloud.org/results/imput/helium/fedora-45-x86_64/
+OpenPGP              : 
+  Keys               : https://download.copr.fedorainfracloud.org/results/imput/helium/pubkey.gpg
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 38
+  Total packages     : 38
+  Size               : 6.7 GiB
+  Revision           : 1796455858
+  Updated            : 2026-12-05 07:30:58
+
+Repo ID              : copr:copr.fedorainfracloud.org:scottames:ghostty
+Name                 : Copr repo for ghostty owned by scottames
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 172800 seconds (last: 2026-12-10 02:56:38)
+Skip if unavailable  : true
+Config file          : /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:scottames:ghostty.repo
+URLs                 : 
+  Base URL           : https://download.copr.fedorainfracloud.org/results/scottames/ghostty/fedora-45-x86_64/
+OpenPGP              : 
+  Keys               : https://download.copr.fedorainfracloud.org/results/scottames/ghostty/pubkey.gpg
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 16
+  Total packages     : 16
+  Size               : 481.0 MiB
+  Revision           : 1794110608
+  Updated            : 2026-11-08 04:03:28
+
+Repo ID              : fate
+Name                 : FATE - Formatted Article & Text Editor
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 21600 seconds (last: unknown)
+Skip if unavailable  : true
+Config file          : /etc/yum.repos.d/fate.repo
+URLs                 : 
+  Base URL           : https://github.com/VagueDustin/FATE/releases/download/
+OpenPGP              : 
+  Keys               : https://github.com/VagueDustin/FATE/releases/download/repodata/fate-archive-keyring.asc
+  Verify repodata    : true
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 0
+  Total packages     : 0
+  Size               : 0.0   B
+  Revision           : 
+  Updated            : 1970-01-01 00:00:00
+
+Repo ID              : fedora
+Name                 : Fedora 45 - x86_64
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 604800 seconds (last: 2026-12-10 02:56:37)
+Skip if unavailable  : false
+Config file          : /usr/share/dnf5/repos.d/fedora.repo
+URLs                 : 
+  Base URL           : http://mirrors.rc.rit.edu/fedora/fedora/linux/releases/45/Everything/x86_64/os/ (118 more)
+  Metalink           : https://mirrors.fedoraproject.org/metalink?repo=fedora-45&arch=x86_64
+OpenPGP              : 
+  Keys               : file:///usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 75855
+  Total packages     : 75855
+  Size               : 114.7 GiB
+  Revision           : 1793218669
+  Updated            : 2026-10-28 20:17:49
+
+Repo ID              : fedora-cisco-openh264
+Name                 : Fedora 45 openh264 (From Cisco) - x86_64
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 1209600 seconds (last: 2026-12-10 02:56:37)
+Skip if unavailable  : true
+Config file          : /usr/share/dnf5/repos.d/fedora-cisco-openh264.repo
+URLs                 : 
+  Base URL           : https://codecs.fedoraproject.org/openh264/45/x86_64/ (1 more)
+  Metalink           : https://mirrors.fedoraproject.org/metalink?repo=fedora-cisco-openh264-45&arch=x86_64
+OpenPGP              : 
+  Keys               : file:///usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 3
+  Total packages     : 3
+  Size               : 901.3 KiB
+  Revision           : 1774349760
+  Updated            : 2026-03-24 10:56:00
+
+Repo ID              : nodesource-nodejs
+Name                 : Node.js Packages for Linux RPM based distros - x86_64
+Status               : enabled
+Priority             : 9
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 172800 seconds (last: 2026-12-10 02:56:37)
+Skip if unavailable  : true
+Config file          : /etc/yum.repos.d/nodesource-nodejs.repo
+URLs                 : 
+  Base URL           : https://rpm.nodesource.com/pub_20.x/nodistro/nodejs/x86_64
+OpenPGP              : 
+  Keys               : https://rpm.nodesource.com/gpgkey/ns-operations-public.key
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 120
+  Total packages     : 120
+  Size               : 2.0 GiB
+  Revision           : 1774386277
+  Updated            : 2026-03-24 21:04:37
+
+Repo ID              : nodesource-nsolid
+Name                 : N|Solid Packages for Linux RPM based distros - x86_64
+Status               : enabled
+Priority             : 9
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 172800 seconds (last: 2026-12-10 02:56:37)
+Skip if unavailable  : true
+Config file          : /etc/yum.repos.d/nodesource-nsolid.repo
+URLs                 : 
+  Base URL           : https://rpm.nodesource.com/pub_20.x/nodistro/nsolid/x86_64
+OpenPGP              : 
+  Keys               : https://rpm.nodesource.com/gpgkey/ns-operations-public.key
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 37
+  Total packages     : 37
+  Size               : 1.9 GiB
+  Revision           : 1777551219
+  Updated            : 2026-04-30 12:13:39
+
+Repo ID              : rpmfusion-free
+Name                 : RPM Fusion for Fedora 45 - Free
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 1209600 seconds (last: 2026-12-10 02:56:37)
+Skip if unavailable  : true
+Config file          : /usr/share/dnf5/repos.d/rpmfusion-free.repo
+URLs                 : 
+  Base URL           : http://mirror.us.leaseweb.net/rpmfusion/free/fedora/releases/45/Everything/x86_64/os/ (15 more)
+  Metalink           : https://mirrors.rpmfusion.org/metalink?repo=free-fedora-45&arch=x86_64
+OpenPGP              : 
+  Keys               : file:///usr/share/pki/rpm-gpg/RPM-GPG-KEY-rpmfusion-free-fedora-45
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 321
+  Total packages     : 321
+  Size               : 1.0 GiB
+  Content tags       : binary-x86_64
+  Distro tags        : Forty Five (cpe:/o:fedoraproject:fedora:45)
+  Revision           : 1793742302
+  Updated            : 2026-11-03 21:45:05
+
+Repo ID              : rpmfusion-free-updates
+Name                 : RPM Fusion for Fedora 45 - Free - Updates
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 172800 seconds (last: 2026-12-10 02:56:37)
+Skip if unavailable  : true
+Config file          : /usr/share/dnf5/repos.d/rpmfusion-free-updates.repo
+URLs                 : 
+  Base URL           : http://mirror.fcix.net/rpmfusion/free/fedora/updates/45/x86_64/ (15 more)
+  Metalink           : https://mirrors.rpmfusion.org/metalink?repo=free-fedora-updates-released-45&arch=x86_64
+OpenPGP              : 
+  Keys               : file:///usr/share/pki/rpm-gpg/RPM-GPG-KEY-rpmfusion-free-fedora-45
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 52
+  Total packages     : 52
+  Size               : 291.2 MiB
+  Content tags       : binary-x86_64
+  Distro tags        : Forty Five (cpe:/o:fedoraproject:fedora:45)
+  Revision           : 1796728856
+  Updated            : 2026-12-08 11:20:57
+
+Repo ID              : rpmfusion-nonfree
+Name                 : RPM Fusion for Fedora 45 - Nonfree
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 1209600 seconds (last: 2026-12-10 02:56:36)
+Skip if unavailable  : true
+Config file          : /usr/share/dnf5/repos.d/rpmfusion-nonfree.repo
+URLs                 : 
+  Base URL           : http://mirror.math.princeton.edu/pub/rpmfusion/nonfree/fedora/releases/45/Everything/x86_64/os/ (27 more)
+  Metalink           : https://mirrors.rpmfusion.org/metalink?repo=nonfree-fedora-45&arch=x86_64
+OpenPGP              : 
+  Keys               : file:///usr/share/pki/rpm-gpg/RPM-GPG-KEY-rpmfusion-nonfree-fedora-45
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 244
+  Total packages     : 244
+  Size               : 2.5 GiB
+  Content tags       : binary-x86_64
+  Distro tags        : Forty Five (cpe:/o:fedoraproject:fedora:45)
+  Revision           : 1793741317
+  Updated            : 2026-11-03 21:28:39
+
+Repo ID              : rpmfusion-nonfree-updates
+Name                 : RPM Fusion for Fedora 45 - Nonfree - Updates
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 172800 seconds (last: 2026-12-10 02:56:36)
+Skip if unavailable  : true
+Config file          : /usr/share/dnf5/repos.d/rpmfusion-nonfree-updates.repo
+URLs                 : 
+  Base URL           : http://opencolo.mm.fcix.net/rpmfusion/nonfree/fedora/updates/45/x86_64/ (27 more)
+  Metalink           : https://mirrors.rpmfusion.org/metalink?repo=nonfree-fedora-updates-released-45&arch=x86_64
+OpenPGP              : 
+  Keys               : file:///usr/share/pki/rpm-gpg/RPM-GPG-KEY-rpmfusion-nonfree-fedora-45
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 58
+  Total packages     : 58
+  Size               : 1.4 GiB
+  Content tags       : binary-x86_64
+  Distro tags        : Forty Five (cpe:/o:fedoraproject:fedora:45)
+  Revision           : 1796730428
+  Updated            : 2026-12-08 11:47:09
+
+Repo ID              : updates
+Name                 : Fedora 45 - x86_64 - Updates
+Status               : enabled
+Priority             : 99
+Cost                 : 1000
+Type                 : available
+Metadata expire      : 21600 seconds (last: 2026-12-10 02:56:35)
+Skip if unavailable  : false
+Config file          : /usr/share/dnf5/repos.d/fedora-updates.repo
+URLs                 : 
+  Base URL           : https://ix-denver.mm.fcix.net/fedora/linux/updates/45/Everything/x86_64/ (102 more)
+  Metalink           : https://mirrors.fedoraproject.org/metalink?repo=updates-released-f45&arch=x86_64
+OpenPGP              : 
+  Keys               : file:///usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-x86_64
+  Verify repodata    : false
+  Verify packages    : true
+Repodata info        : 
+  Available packages : 15308
+  Total packages     : 15308
+  Size               : 37.2 GiB
+  Revision           : 1796775800
+  Updated            : 2026-12-09 01:20:36
+
