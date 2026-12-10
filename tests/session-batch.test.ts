@@ -209,6 +209,22 @@ describe('a manager with upgradeMany', () => {
     session.dispose();
   });
 
+  it('counts the signing keys a run accepted in a warn line after the summary', async () => {
+    batchResult = async () => result({ keysAccepted: 1 });
+    const { session, log } = await ready();
+    await session.startRun(['npm:-:a', 'npm:-:b', 'cargo:-:x']);
+    const summary = log.findIndex((line) => line.text.startsWith('Run complete'));
+    expect(log[summary + 1]).toMatchObject({ text: '2 signing key(s) accepted during this run.', level: 'warn' });
+    session.dispose();
+  });
+
+  it('says nothing about signing keys when none were accepted', async () => {
+    const { session, log } = await ready();
+    await session.startRun(['npm:-:a', 'cargo:-:x']);
+    expect(log.some((line) => /signing key/.test(line.text))).toBe(false);
+    session.dispose();
+  });
+
   it('lets the post-run check fail the one package the transaction left behind', async () => {
     stuck = new Set(['b']);
     const { session } = await ready();

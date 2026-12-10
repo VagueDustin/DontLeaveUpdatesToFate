@@ -114,6 +114,14 @@ export function parseDnfKeyImports(text: string): DnfKeyImport[] {
   return keys;
 }
 
+/** The keys dnf confirms it imported: each block followed by "The key was successfully imported". */
+export function parseDnfImportedKeys(text: string): DnfKeyImport[] {
+  return text
+    .split(/(?=Importing OpenPGP key 0x)/)
+    .filter((block) => /The key was successfully imported/.test(block))
+    .flatMap((block) => parseDnfKeyImports(block));
+}
+
 /**
  * `dnf5 repo info --enabled`: which repositories read their signing keys from which location. A key
  * prompt names only where the key comes from, so this is how a prompt is traced to its repositories.
@@ -181,7 +189,8 @@ const ANSWERED = /\[[yY]\/[nN]\]/;
  * - The transaction question ("Is this ok [y/N]:" right after the "Transaction Summary") gets yes,
  *   once. That is the upgrade the user asked for.
  * - A signing-key question gets no in `refuse` mode, which makes dnf abort the transaction before
- *   anything is installed, and yes in `accept` mode.
+ *   anything is installed. In `accept` mode a key import ("Importing OpenPGP key") gets yes; any
+ *   other key question still gets no.
  * - Any other question gets no, in both modes: an unrecognised question (a new wording, another
  *   locale) must never be taken as permission.
  * - Output that is not a question gets null, so nothing is written.
@@ -200,7 +209,9 @@ export function dnfAnswer(mode: SigningKeyPolicy): (tail: string, recent: string
     const context = recent.slice(start);
 
     if (KEY_LINE.test(question) || context.some((line) => KEY_LINE.test(line))) {
-      return mode === 'accept' && YES_NO_PROMPT.test(question) ? 'y\n' : 'n\n';
+      // Yes only to an import, never to another key question (removing an expired key, say).
+      const importing = context.some((line) => /Importing OpenPGP key 0x/.test(line));
+      return mode === 'accept' && importing && YES_NO_PROMPT.test(question) ? 'y\n' : 'n\n';
     }
     const isTransaction =
       YES_NO_PROMPT.test(question) && context.some((line) => /^Transaction Summary:?$/.test(line.trim()));

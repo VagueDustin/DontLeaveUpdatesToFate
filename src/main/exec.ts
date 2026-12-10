@@ -295,6 +295,8 @@ export interface CommandResult {
   failureDetail?: string;
   /** Set by a provider after a successful command when the system must restart to finish (dnf). */
   restartPending?: boolean;
+  /** Set by a provider: how many signing keys the command imported, as the manager confirmed (dnf). */
+  keysAccepted?: number;
 }
 
 /** Quote for a `cmd.exe /c` verbatim command line. Safe because `"` can never appear in an arg. */

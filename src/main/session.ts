@@ -90,6 +90,8 @@ export class Session {
   private runItems = new Map<string, UpdateItem>();
   /** Jobs whose installer said "done, once you restart". Their old version is expected to linger. */
   private awaitingRestart = new Set<string>();
+  /** Signing keys a manager confirmed it imported during the current run (accept mode, spec 5.4a). */
+  private keysAccepted = 0;
 
   constructor(
     private readonly settings: SettingsStore,
@@ -472,6 +474,7 @@ export class Session {
     };
     this.pushRun();
 
+    this.keysAccepted = 0;
     this.log.rule(
       carried.length > 0
         ? `Retrying ${items.length} package(s)`
@@ -543,6 +546,9 @@ export class Session {
       `${cancelled ? 'Run cancelled' : 'Run complete'}, ${updated} updated · ${failed} failed · ${skipped} skipped.`,
       failed > 0 ? 'warn' : 'success',
     );
+    if (this.keysAccepted > 0) {
+      this.log.append(`${this.keysAccepted} signing key(s) accepted during this run.`, 'warn');
+    }
 
     // "Exit code 0" is not the same as "still works". Name anything this run left unlaunchable.
     if (shortcutsBefore && updated > 0) {
@@ -741,8 +747,9 @@ export class Session {
     );
   }
 
-  /** `classify`, plus counting the polkit prompt when the command ran through pkexec. */
+  /** `classify`, plus counting the polkit prompt and any signing keys the command accepted. */
   private verdictFor(provider: ProviderId, result: CommandResult): Verdict {
+    this.keysAccepted += result.keysAccepted ?? 0;
     const elevation = platform.elevation;
     if (result.viaPkexec && elevation.kind === 'polkit') {
       elevation.recordPrompt(pkexecOutcome(result.code) === 'declined');

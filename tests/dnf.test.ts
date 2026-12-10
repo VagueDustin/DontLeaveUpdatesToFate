@@ -212,6 +212,11 @@ describe('dnfAnswer', () => {
     }
   });
 
+  it('accept: says no to a key question that is not an import, such as removing an expired key', () => {
+    const expired = ['The following OpenPGP key 0xF577861E has expired:', ` Fingerprint: ${FEDORA_FINGERPRINT}`];
+    expect(dnfAnswer('accept')('Is this ok [y/N]:', expired)).toBe('n\n');
+  });
+
   it('writes nothing for output that is not a question', () => {
     const answer = dnfAnswer('refuse');
     expect(answer('[ 3/17] libcurl-0:8.21.0-12.fc45.x86_64 100% |   1.4 MiB/s | 483.6 KiB |  00m00s', [])).toBeNull();
@@ -477,7 +482,35 @@ describe('dnf upgradeMany', () => {
     // The key serves three repositories; this transaction's packages came from one of them.
     expect(warnings[0]).toContain('updates');
     expect(warnings[0]).not.toContain('openh264');
+    expect(result.keysAccepted).toBe(1);
     expect(__test.classify('dnf', result).status).toBe('success');
+  });
+
+  it('accept: a key dnf did not confirm importing is neither logged as accepted nor counted', async () => {
+    route({ upgrade: fromFixture('dnf5-upgrade-key-declined.txt', 1) });
+    const { rt, logged } = harness('accept');
+    const result = await dnfProvider.upgradeMany!([dnfItem('curl')], info, rt);
+    expect(logged.some((line) => line.text.startsWith('Accepted'))).toBe(false);
+    expect(result.keysAccepted).toBeUndefined();
+  });
+
+  it('refuse: an unrelated failure with only repository-metadata keys declined keeps dnf\'s own message', async () => {
+    // The captured scan-time key prompts, then a failure that has nothing to do with them.
+    const failure = fromFixture('dnf5-check-upgrade-keys.txt', 1);
+    const extra = ['Error: Failed to download packages:', '  Curl error (28): Timeout was reached'];
+    const result0 = { ...failure, lines: [...failure.lines, ...extra], stdout: `${failure.stdout}${extra.join('\n')}\n` };
+    route({ upgrade: result0, repo: fromFixture('dnf5-repo-info.txt', 0) });
+    const { rt, logged } = harness('refuse');
+    const result = await dnfProvider.upgradeMany!([dnfItem('curl')], info, rt);
+
+    expect(result.failureDetail).toBeUndefined();
+    const warnings = logged.filter((line) => line.level === 'warn').map((line) => line.text);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toMatch(/^Declined signing key 0xB2F71B42/);
+    const verdict = __test.classify('dnf', result);
+    expect(verdict.status).toBe('failed');
+    expect(verdict.detail).not.toMatch(/signing key/);
+    expect(verdict.retryable).toBe(true);
   });
 
   it('marks the batch restart-pending when needs-restarting asks for a reboot', async () => {

@@ -20,6 +20,7 @@ import {
   dnfNeedsReboot,
   dnfUpgradeArgs,
   parseDnfFailedRepos,
+  parseDnfImportedKeys,
   parseDnfInstalled,
   parseDnfKeyImports,
   parseDnfRepoKeys,
@@ -209,15 +210,27 @@ async function upgradeDnf(items: UpdateItem[], binary: string, rt: ProviderRunti
     const sources = new Set(items.flatMap((item) => (item.source ? [item.source] : [])));
     const running = transcript.lastIndexOf('Running transaction');
     const inTransaction = running === -1 ? [] : parseDnfKeyImports(transcript.slice(running));
+    const failed = parseDnfFailedRepos(transcript);
 
     if (mode === 'accept') {
-      for (const key of keys) {
+      // Only what dnf confirms it imported is logged as accepted, and counted for the run summary.
+      const imported = parseDnfImportedKeys(transcript);
+      for (const key of imported) {
         rt.emit(`Accepted ${describeKey(key)} for ${describeRepos(reposFor(key, byKey, sources))}, as Settings allow.`, 'warn');
       }
-    } else if (result.code !== 0 && result.code !== null && !result.cancelled) {
-      // dnf stops before installing anything when a key is declined; say which, and how to accept it.
+      if (imported.length > 0) result.keysAccepted = imported.length;
+    } else if (
+      result.code !== 0 &&
+      result.code !== null &&
+      !result.cancelled &&
+      (inTransaction.length > 0 || failed.length > 0)
+    ) {
+      /*
+        The refusal caused this failure: a key was declined inside the transaction, or dnf named the
+        repository whose signature check failed. dnf stops before installing anything then. A failure
+        with only repository-metadata keys declined has some other cause, and keeps dnf's own message.
+      */
       const refused = inTransaction.length > 0 ? inTransaction : keys;
-      const failed = parseDnfFailedRepos(transcript);
       const repos = failed.length > 0 ? failed : [...new Set(refused.flatMap((key) => reposFor(key, byKey, sources)))];
       result.failureDetail =
         `Nothing was installed: ${describeRepos(repos)} needs ${refused.map(describeKey).join(' and ')}, ` +
