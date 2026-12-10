@@ -1066,8 +1066,8 @@ export class Session {
  * has ever created a .lnk. Only the three that run real Windows installers are worth the census.
  */
 // On a Mac the census checks /Applications, which only cask and App Store updates replace.
-// On Linux the census reads the launcher directories, which rpm and pacman packages install into.
-const SHORTCUT_WRITING_PROVIDERS = new Set<ProviderId>(['winget', 'chocolatey', 'scoop', 'brew-cask', 'mas', 'dnf', 'pacman', 'flatpak']);
+// On Linux the census reads the launcher directories, which rpm, pacman and AUR packages install into.
+const SHORTCUT_WRITING_PROVIDERS = new Set<ProviderId>(['winget', 'chocolatey', 'scoop', 'brew-cask', 'mas', 'dnf', 'pacman', 'aur', 'flatpak']);
 
 function touchesShortcuts(items: readonly UpdateItem[]): boolean {
   return items.some((item) => SHORTCUT_WRITING_PROVIDERS.has(item.provider));

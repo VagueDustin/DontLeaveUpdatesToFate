@@ -1,0 +1,37 @@
+AUR Explicit (1): neofetch-7.1.0-2
+:: (1/1) Downloaded PKGBUILD: neofetch
+  1 neofetch                                 (Build Files Exist)
+==> Packages to cleanBuild?
+==> [N]one [A]ll [Ab]ort [I]nstalled [No]tInstalled or (1 2 3, 1-3, ^4)
+==> None
+  1 neofetch                                 (Build Files Exist)
+==> Diffs to show?
+==> [N]one [A]ll [Ab]ort [I]nstalled [No]tInstalled or (1 2 3, 1-3, ^4)
+==> None
+==> Making package: neofetch 7.1.0-2 (Thu Dec 10 04:03:02 2026)
+==> Retrieving sources...
+  -> Cloning neofetch git repo...
+Cloning into bare repository '/home/dev/.cache/yay/neofetch/neofetch'...
+==> WARNING: Skipping verification of source file PGP signatures.
+==> Validating source files with sha256sums...
+    neofetch ... Skipped
+:: (1/1) Parsing SRCINFO: neofetch
+gpg: directory '/home/dev/.gnupg' created
+gpg: /home/dev/.gnupg/trustdb.gpg: trustdb created
+gpg: error reading key: No public key
+ :: PGP keys need importing:
+ -> 7C20ADCD35D9797789B6BCC046D62DD9F1DE636E, required by: neofetch
+:: Import? [Y/n] n
+==> Making package: neofetch 7.1.0-2 (Thu Dec 10 04:03:04 2026)
+==> Checking runtime dependencies...
+==> Checking buildtime dependencies...
+==> Retrieving sources...
+  -> Updating neofetch git repo...
+==> Validating source files with sha256sums...
+    neofetch ... Skipped
+==> Verifying source file signatures with gpg...
+    neofetch git repo ... FAILED (unknown public key 46D62DD9F1DE636E)
+==> ERROR: One or more PGP signatures could not be verified!
+ -> error making: neofetch-exit status 1
+ -> Failed to install the following packages. Manual intervention is required:
+neofetch - exit status 1

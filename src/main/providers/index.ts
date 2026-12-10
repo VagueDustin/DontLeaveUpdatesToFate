@@ -6,6 +6,7 @@
  */
 
 import type { ProviderId } from '../../shared/types.js';
+import { aurProvider } from './aur.js';
 import { brewCaskProvider, brewFormulaProvider } from './brew.js';
 import { chocolateyProvider } from './chocolatey.js';
 import { dnfProvider } from './dnf.js';
@@ -31,7 +32,7 @@ const macProviders: Provider[] = [
   uvToolProvider,
   uvPythonProvider,
 ];
-const linuxProviders: Provider[] = [dnfProvider, pacmanProvider, flatpakProvider, fwupdProvider, uvToolProvider, uvPythonProvider];
+const linuxProviders: Provider[] = [dnfProvider, pacmanProvider, aurProvider, flatpakProvider, fwupdProvider, uvToolProvider, uvPythonProvider];
 const sharedProviders: Provider[] = [npmProvider, pnpmProvider, pipProvider, cargoProvider, rustupProvider];
 
 /** The providers for an OS, in sidebar order. */

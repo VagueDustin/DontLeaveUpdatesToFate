@@ -1,0 +1,1 @@
+ -> request failed: Get "https://aur.archlinux.org/rpc?arg%5B%5D=pfetch&arg%5B%5D=spotify&arg%5B%5D=ufetch-git&type=info&v=5": dial tcp: lookup aur.archlinux.org: Temporary failure in name resolution

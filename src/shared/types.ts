@@ -22,6 +22,7 @@ export const PROVIDER_IDS = [
   'softwareupdate',
   'dnf',
   'pacman',
+  'aur',
   'flatpak',
   'fwupd',
   'uv-tool',

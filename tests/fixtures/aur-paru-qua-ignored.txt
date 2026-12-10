@@ -1,0 +1,3 @@
+pfetch 1.10.0-1 -> 1.11.0-1 [ignored]
+spotify 1:1.2.0.1165-1 -> 1:1.3.12.2781-1
+ufetch-git 0.3.r0.g12b68fa-1 -> latest-commit
