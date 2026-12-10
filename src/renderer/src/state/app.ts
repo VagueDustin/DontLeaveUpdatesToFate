@@ -114,8 +114,12 @@ export const settingsStore = new Store<AppSettings>({
   checkForUpdates: true,
 });
 export const elevationStore = new Store<ElevationState>({
-  // Until the main process answers, guess from the user agent so a Mac never flashes a Windows-only notice.
-  model: navigator.userAgent.includes('Macintosh') ? 'askpass' : 'relaunch',
+  // Until the main process answers, guess from the user agent so a Mac or Linux box never flashes a Windows-only notice.
+  model: navigator.userAgent.includes('Macintosh')
+    ? 'askpass'
+    : navigator.userAgent.includes('Linux')
+      ? 'polkit'
+      : 'relaunch',
   isElevated: false,
   recommended: false,
 });

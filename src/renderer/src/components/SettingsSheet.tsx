@@ -73,6 +73,7 @@ export function SettingsSheet({ leaving = false }: { leaving?: boolean }): JSX.E
   const providers = useStore(providersStore);
   const info = useStore(appInfoStore);
   const os = uiPlatform(info);
+  const verifyName = os === 'mac' ? 'Check apps after a run' : os === 'linux' ? 'Check app launchers after a run' : 'Check shortcuts after a run';
   const update = useStore(updateStore);
   const glass = useSpecular<HTMLDivElement>();
   const trapRef = useRef<HTMLDivElement | null>(null);
@@ -198,11 +199,13 @@ export function SettingsSheet({ leaving = false }: { leaving?: boolean }): JSX.E
           </Field>
 
           <Field
-            name={os === 'mac' ? 'Check apps after a run' : 'Check shortcuts after a run'}
+            name={verifyName}
             hint={
               os === 'mac'
                 ? 'Checks every app in Applications before and after, and names any the run left unable to launch. Only runs when the update includes an app.'
-                : 'Compares Start Menu and Desktop shortcuts before and after, and names any the run left pointing at nothing. Only runs when the update includes a desktop installer.'
+                : os === 'linux'
+                  ? 'Compares the app launchers on this machine before and after, and names any the run left pointing at nothing. Only runs when the update includes a desktop app.'
+                  : 'Compares Start Menu and Desktop shortcuts before and after, and names any the run left pointing at nothing. Only runs when the update includes a desktop installer.'
             }
           >
             <input
@@ -210,7 +213,7 @@ export function SettingsSheet({ leaving = false }: { leaving?: boolean }): JSX.E
               className="toggle"
               checked={settings.verifyShortcuts}
               onChange={(event) => void patchSettings({ verifyShortcuts: event.target.checked })}
-              aria-label={os === 'mac' ? 'Check apps after a run' : 'Check shortcuts after a run'}
+              aria-label={verifyName}
             />
           </Field>
 

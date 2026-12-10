@@ -17,7 +17,7 @@ import { App } from '../src/renderer/src/App.js';
 import { dockText } from '../src/renderer/src/components/RunDock.js';
 import { sourcesOf } from '../src/renderer/src/components/Sources.js';
 import { readStatus } from '../src/renderer/src/components/WindowBar.js';
-import { providersStore, runStore, scanStore, settingsStore, uiStore } from '../src/renderer/src/state/app.js';
+import { appInfoStore, elevationStore, providersStore, runStore, scanStore, settingsStore, uiStore } from '../src/renderer/src/state/app.js';
 import {
   buildRows,
   bumpOf,
@@ -365,6 +365,24 @@ describe('the window, rendered', () => {
     scanStore.set({ phase: 'done', startedAt: 1, finishedAt: 2, inFlight: [], results: [], items: ITEMS });
     runStore.set({ id: '', phase: 'idle', startedAt: null, finishedAt: null, jobs: [], activeKey: null, brokenShortcuts: [] });
     uiStore.set((prev) => ({ ...prev, query: '', statusFilter: null, sourceFilter: null, majorsOnly: false, excluded: new Set() }));
+  });
+
+  it('offers "Restart as admin" under the relaunch model, and never under polkit', () => {
+    elevationStore.set({ model: 'relaunch', isElevated: false, recommended: true });
+    expect(renderToStaticMarkup(<App />)).toContain('Restart as admin');
+    elevationStore.set({ model: 'polkit', isElevated: false, recommended: false });
+    expect(renderToStaticMarkup(<App />)).not.toContain('Restart as admin');
+    elevationStore.set({ model: 'relaunch', isElevated: false, recommended: false });
+  });
+
+  it('draws the title bar buttons on Linux, where the window is frameless', () => {
+    const info = appInfoStore.get();
+    appInfoStore.set({ platform: 'linux' } as never);
+    const html = renderToStaticMarkup(<App />);
+    appInfoStore.set(info);
+    expect(html).toContain('data-platform="linux"');
+    expect(html).toContain('aria-label="Minimise"');
+    expect(html).toContain('aria-label="Close"');
   });
 
   it('has exactly one gold primary, and it is the Update button', () => {

@@ -4,7 +4,7 @@
 
 export type UiPlatform = 'windows' | 'mac' | 'linux';
 
-/** `⌘F` on a Mac, `Ctrl+F` on Windows. */
+/** `⌘F` on a Mac, `Ctrl+F` on Windows and Linux. */
 export function shortcutLabel(key: string, platform: UiPlatform): string {
   return platform === 'mac' ? `⌘${key}` : `Ctrl+${key}`;
 }

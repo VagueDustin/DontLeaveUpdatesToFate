@@ -170,7 +170,7 @@ function createWindow(): BrowserWindow {
     // Set here, not in CSS: Chromium paints this before the renderer's first frame, and the default
     // white would flash on every launch.
     backgroundColor: SURFACE_BASE,
-    // Windows draws its own min/max/close in the title bar. macOS keeps the native traffic lights,
+    // Windows and Linux draw their own min/max/close in the title bar. macOS keeps the native traffic lights,
     // inset into the same 46px bar, with the renderer leaving room for them on the left.
     ...(platform.id === 'mac'
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 } }
