@@ -182,7 +182,7 @@ function Package({ row, wb }: { row: Row; wb: Workbench }): JSX.Element {
         {row.state !== 'done' && row.state !== 'running' && row.state !== 'queued' && (
           <>
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => void skipPackage(item, 'version')}>
-              Skip {item.availableVersion}
+              {item.skipToken ? 'Skip this upgrade' : `Skip ${item.availableVersion}`}
             </button>
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => void skipPackage(item, 'forever')}>
               Never update

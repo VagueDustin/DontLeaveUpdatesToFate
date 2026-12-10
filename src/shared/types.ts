@@ -144,6 +144,17 @@ export interface UpdateItem {
    * "Installed" and "N packages". Shown as a list in the detail pane.
    */
   contents?: { name: string; current: string; available: string }[];
+  /**
+   * For a row whose `availableVersion` is not a version ("46 packages"): what a "skip this version" rule
+   * records instead, a digest of exactly what would be installed. A skip then hides only that same set
+   * of packages, never a later, different one that happens to be the same size.
+   */
+  skipToken?: string;
+  /**
+   * For a row whose `currentVersion` is not a version ("Installed"): a digest of what is installed now.
+   * The post-run check compares it in place of `currentVersion`.
+   */
+  stateToken?: string;
 }
 
 export type ScanPhase = 'idle' | 'scanning' | 'done' | 'cancelled' | 'error';
@@ -404,12 +415,19 @@ export function skipKeyFor(item: Pick<UpdateItem, 'provider' | 'id'>): string {
   return `${item.provider}:${item.id}`;
 }
 
+/**
+ * What a "skip this version" rule records for an item: its available version, or, for a row that stands
+ * for a set of packages, the digest of that exact set (`skipToken`).
+ */
+export function skipVersionOf(item: Pick<UpdateItem, 'availableVersion' | 'skipToken'>): string {
+  return item.skipToken ?? item.availableVersion;
+}
+
 /** Is this item covered by a skip rule? */
 export function isSkipped(item: UpdateItem, rules: readonly SkipRule[]): boolean {
   const key = skipKeyFor(item);
-  return rules.some(
-    (rule) => rule.key === key && (rule.version === null || rule.version === item.availableVersion),
-  );
+  const version = skipVersionOf(item);
+  return rules.some((rule) => rule.key === key && (rule.version === null || rule.version === version));
 }
 
 /**

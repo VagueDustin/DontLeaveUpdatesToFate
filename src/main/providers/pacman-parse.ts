@@ -9,6 +9,7 @@
  * with `LC_ALL=C`; the fixtures are `tests/fixtures/pacman-*.txt`.
  */
 
+import { createHash } from 'node:crypto';
 import type { SigningKeyPolicy } from '../../shared/types.js';
 
 /** Every pacman command runs in the C locale, so its questions and listings read the same everywhere. */
@@ -56,8 +57,30 @@ export function parseCheckupdates(text: string): PacmanUpdate[] {
   return rows;
 }
 
-/** Packages whose new version only takes effect after a restart: kernels, systemd, glibc, microcode. */
-const NEEDS_RESTART = /^(linux(-lts|-zen|-hardened|-cachyos.*)?|systemd|glibc|.+-ucode)$/;
+/**
+ * A short stable digest of a set of `name=version` pairs, in any order: sha256 of the sorted pairs, the
+ * first 12 hex digits.
+ */
+function digest(pairs: string[]): string {
+  return createHash('sha256').update([...pairs].sort().join('\n')).digest('hex').slice(0, 12);
+}
+
+/** What a skip of this upgrade records: exactly which versions it would install. */
+export function pacmanSkipToken(rows: readonly PacmanUpdate[]): string {
+  return digest(rows.map((row) => `${row.name}=${row.available}`));
+}
+
+/** What is installed now, for the packages this upgrade would change. */
+export function pacmanStateToken(rows: readonly PacmanUpdate[]): string {
+  return digest(rows.map((row) => `${row.name}=${row.current}`));
+}
+
+/**
+ * Packages whose new version only takes effect after a restart: the kernels (Arch's, the real-time and
+ * xanmod ones, CachyOS's flavours; not their -headers or -docs), systemd, glibc, microcode.
+ */
+const NEEDS_RESTART =
+  /^(?!.*-(headers|docs)$)(linux(-lts|-zen|-hardened|-rt(-lts)?|-xanmod(-[a-z0-9]+)*|-cachyos(-[a-z0-9]+)*)?|systemd|glibc|.+-ucode)$/;
 
 export function pacmanNeedsRestart(names: readonly string[]): boolean {
   return names.some((name) => NEEDS_RESTART.test(name));

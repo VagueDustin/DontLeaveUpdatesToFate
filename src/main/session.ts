@@ -827,11 +827,16 @@ export class Session {
       const stillOffered = new Map(now.map((item) => [item.key, item]));
       for (const item of succeeded().filter((candidate) => candidate.provider === id)) {
         const offered = stillOffered.get(item.key);
-        if (!offered || offered.uncertain || offered.currentVersion !== item.currentVersion) continue;
-        const detail =
-          `${info.label} reported success, but ${item.currentVersion} is still installed. ` +
-          'Its installer may be finishing in the background, or the program may need closing first. ' +
-          'Scan again in a few minutes, or retry.';
+        if (!offered || offered.uncertain) continue;
+        // A row standing for a set of packages carries a digest of what is installed: the set moved
+        // when that changed, even if the mirror has published something new since.
+        const tokens = item.stateToken !== undefined || offered.stateToken !== undefined;
+        if (tokens ? offered.stateToken !== item.stateToken : offered.currentVersion !== item.currentVersion) continue;
+        const detail = tokens
+          ? `${info.label} reported success, but the packages it listed are still at their old versions. Scan again, or retry.`
+          : `${info.label} reported success, but ${item.currentVersion} is still installed. ` +
+            'Its installer may be finishing in the background, or the program may need closing first. ' +
+            'Scan again in a few minutes, or retry.';
         this.patchJob(item.key, { status: 'failed', detail, retryable: true });
         this.log.append(`${item.name}: ${detail}`, 'warn', { provider: id, jobKey: item.key });
       }

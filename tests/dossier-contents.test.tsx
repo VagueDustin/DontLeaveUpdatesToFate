@@ -55,6 +55,14 @@ describe('Dossier package list', () => {
     expect(html.match(/<li/g)?.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('offers "Skip this upgrade" for a row identified by a skipToken, and the version otherwise', () => {
+    expect(render(item({ skipToken: 'abcdef012345' }))).toContain('Skip this upgrade');
+    expect(render(item({ skipToken: 'abcdef012345' }))).not.toContain('Skip 2 packages');
+    const plain = render(item({ id: 'ripgrep', name: 'ripgrep', key: 'cargo:-:ripgrep', provider: 'cargo', availableVersion: '15.1.0' }));
+    expect(plain).toContain('Skip 15.1.0');
+    expect(plain).not.toContain('Skip this upgrade');
+  });
+
   it('shows no list for an ordinary package', () => {
     const html = render(item({ id: 'ripgrep', name: 'ripgrep', key: 'cargo:-:ripgrep', provider: 'cargo' }));
     expect(html).not.toContain('Packages in this upgrade');

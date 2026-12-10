@@ -20,7 +20,7 @@ import type {
   UpdateItem,
   UpdateState,
 } from '@shared/types';
-import { isSkipped, skipKeyFor } from '@shared/types';
+import { isSkipped, skipKeyFor, skipVersionOf } from '@shared/types';
 import { offeredItems } from '@shared/offered';
 import { appendLines } from '@shared/loglines';
 import { Store } from './store.js';
@@ -382,7 +382,7 @@ export async function patchSettings(patch: Partial<AppSettings>): Promise<void> 
  */
 export async function skipPackage(item: UpdateItem, scope: 'version' | 'forever'): Promise<void> {
   const key = skipKeyFor(item);
-  const version = scope === 'forever' ? null : item.availableVersion;
+  const version = scope === 'forever' ? null : skipVersionOf(item);
   const existing = settingsStore.get().skipped;
 
   const kept =
@@ -397,7 +397,9 @@ export async function skipPackage(item: UpdateItem, scope: 'version' | 'forever'
     'info',
     scope === 'forever'
       ? `${item.name} will not be offered again.`
-      : `${item.name} ${item.availableVersion} skipped. It will reappear when a newer version is released.`,
+      : item.skipToken
+        ? `${item.name} skipped. It will reappear when the set of updates changes.`
+        : `${item.name} ${item.availableVersion} skipped. It will reappear when a newer version is released.`,
   );
   // Drop it from the current view straight away rather than waiting for a rescan.
   scanStore.set((prev) => ({

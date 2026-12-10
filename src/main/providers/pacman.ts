@@ -29,6 +29,8 @@ import {
   pacmanAnswer,
   pacmanNeedsRestart,
   pacmanQueryArgs,
+  pacmanSkipToken,
+  pacmanStateToken,
   pacmanSyncArgs,
   pacmanUpgradeArgs,
   parseCheckupdates,
@@ -176,6 +178,9 @@ function syncFailure(result: CommandResult): string {
 /** The route without pacman-contrib: what checkupdates does, done here so its errors can be read. */
 async function listDirect(binary: string, fakeroot: string, rt: ProviderRuntime, tools: PacmanScanTools): Promise<PacmanUpdate[] | null> {
   const dir = await tools.prepareDbDir();
+  // A lock left by a scan that was stopped would fail every later one. The directory is this user's
+  // own and the app runs one instance, so no other sync of ours can be holding it.
+  await releaseLock(dir);
   try {
     const sync = await run(rt, fakeroot, pacmanSyncArgs(binary, dir), { extraEnv: PACMAN_ENV });
     if (sync.cancelled) return null;
@@ -222,7 +227,9 @@ export async function scanPacman(binary: string, rt: ProviderRuntime, tools: Pac
     // Neither side is a version; pacman decided what is newer.
     trustNewer: true,
   });
-  return item ? [{ ...item, contents: rows }] : [];
+  if (!item) return [];
+  // "Installed" and "N packages" are not versions: skips and the post-run check use these digests.
+  return [{ ...item, contents: rows, skipToken: pacmanSkipToken(rows), stateToken: pacmanStateToken(rows) }];
 }
 
 // ── upgrade ─────────────────────────────────────────────────────────────────────────────────────

@@ -187,3 +187,41 @@ describe('after a run, each update is confirmed against the manager', () => {
     session.dispose();
   });
 });
+
+describe('a row that stands for a set of packages is confirmed by its stateToken', () => {
+  // As pacman's Full system upgrade: neither version is a version, so a digest of what is installed is.
+  const system = (stateToken: string): UpdateItem => ({
+    ...item('system-upgrade', 'Installed'),
+    availableVersion: '46 packages',
+    skipToken: 'aaaaaaaaaaaa',
+    stateToken,
+  });
+
+  it('stays a success when the rescan offers the same key with a different stateToken', async () => {
+    outdated = [system('111111111111')];
+    const { session } = await ready();
+    // The upgrade moved every package; the mirror has since published one more, so the row is back.
+    for (const provider of providers) {
+      provider.upgrade = async () => {
+        outdated = [system('222222222222')];
+        return succeeded;
+      };
+    }
+    const run = await session.startRun(['npm:-:system-upgrade']);
+    expect(run.jobs.find((job) => job.key === 'npm:-:system-upgrade')).toMatchObject({ status: 'success' });
+    session.dispose();
+  });
+
+  it('is taken back when the stateToken did not change', async () => {
+    outdated = [system('111111111111')];
+    const { session } = await ready();
+    for (const provider of providers) provider.upgrade = async () => succeeded;
+    const run = await session.startRun(['npm:-:system-upgrade']);
+    expect(run.jobs.find((job) => job.key === 'npm:-:system-upgrade')).toMatchObject({
+      status: 'failed',
+      retryable: true,
+      detail: expect.stringMatching(/reported success, but the packages it listed are still at their old versions/),
+    });
+    session.dispose();
+  });
+});

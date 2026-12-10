@@ -73,6 +73,7 @@ import {
   parsePacmanUnknownKeys,
 } from '../src/main/providers/pacman-parse.js';
 import { firstVersionLike } from '../src/main/providers/util.js';
+import { isSkipped, skipVersionOf, type SkipRule } from '../src/shared/types.js';
 import { __test } from '../src/main/session.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
@@ -116,13 +117,15 @@ describe('parseCheckupdates', () => {
 
 describe('pacmanNeedsRestart', () => {
   it('asks for a restart after a kernel, systemd, glibc or microcode upgrade', () => {
-    for (const name of ['linux', 'linux-lts', 'linux-zen', 'linux-hardened', 'linux-cachyos', 'linux-cachyos-bore', 'systemd', 'glibc', 'intel-ucode', 'amd-ucode']) {
+    for (const name of ['linux', 'linux-lts', 'linux-zen', 'linux-hardened', 'linux-rt', 'linux-rt-lts', 'linux-xanmod', 'linux-xanmod-edge', 'linux-cachyos', 'linux-cachyos-bore', 'linux-cachyos-lts', 'systemd', 'glibc', 'intel-ucode', 'amd-ucode']) {
       expect(pacmanNeedsRestart([name]), name).toBe(true);
     }
   });
 
   it('does not for anything else, kernel headers and firmware included', () => {
-    expect(pacmanNeedsRestart(['linux-headers', 'linux-firmware', 'systemd-libs', 'xz', 'zlib-ng'])).toBe(false);
+    expect(
+      pacmanNeedsRestart(['linux-headers', 'linux-docs', 'linux-cachyos-headers', 'linux-cachyos-bore-headers', 'linux-xanmod-headers', 'linux-firmware', 'systemd-libs', 'xz', 'zlib-ng']),
+    ).toBe(false);
     expect(pacmanNeedsRestart([])).toBe(false);
   });
 });
@@ -449,6 +452,38 @@ describe('pacman scan', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.file).toBe('/usr/bin/checkupdates');
     expectNoLiveSync(calls);
+  });
+
+  it('identifies the set by digests: what it would install (skipToken) and what is installed (stateToken)', async () => {
+    route({ checkupdates: fromFixture('pacman-checkupdates-arch.txt', 0) });
+    const [item] = await scanPacman('/usr/bin/pacman', harness().rt, tools());
+    expect(item!.skipToken).toMatch(/^[0-9a-f]{12}$/);
+    expect(item!.stateToken).toMatch(/^[0-9a-f]{12}$/);
+    expect(item!.skipToken).not.toBe(item!.stateToken);
+    // The display strings stay as the design has them.
+    expect(item).toMatchObject({ currentVersion: 'Installed', availableVersion: '46 packages' });
+  });
+
+  it('a skip hides that exact set again, but never a different set of the same size', async () => {
+    const listing = readFixture('pacman-checkupdates-arch.txt');
+    const scanOf = async (text: string): Promise<UpdateItem> => {
+      route({ checkupdates: commandResult({ code: 0, stdout: text }) });
+      return (await scanPacman('/usr/bin/pacman', harness().rt, tools()))[0]!;
+    };
+    const first = await scanOf(listing);
+    const rule: SkipRule = { key: 'pacman:system-upgrade', version: skipVersionOf(first), name: first.name, at: 0 };
+    expect(rule.version).toBe(first.skipToken);
+
+    const same = await scanOf(listing.split('\n').reverse().join('\n'));
+    expect(isSkipped(same, [rule])).toBe(true);
+
+    // Still 46 packages, but openssl has moved on since: a different upgrade, offered again.
+    const different = await scanOf(listing.replace('openssl 3.6.5-1 -> 4.1.1-1', 'openssl 3.6.5-1 -> 4.1.2-1'));
+    expect(different.availableVersion).toBe('46 packages');
+    expect(isSkipped(different, [rule])).toBe(false);
+
+    // A rule recorded by size alone, as before the digest, matches nothing.
+    expect(isSkipped(different, [{ ...rule, version: '46 packages' }])).toBe(false);
   });
 
   it('returns nothing when checkupdates finds nothing (exit 2)', async () => {
