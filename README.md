@@ -202,9 +202,9 @@ Three downloads, all x86_64. Pick the one your system installs software with:
 
 | Download | What it is |
 | --- | --- |
-| An `.rpm` | For Fedora. Install it with `sudo dnf install ./<file>.rpm`. |
-| An Arch package | For Arch, CachyOS and relatives. Install it with `sudo pacman -U ./<file>`. |
-| An `.AppImage` | Runs on any distro with no install: make it executable and open it. |
+| `DontLeaveUpdatesToFate-<version>-x86_64.rpm` | For Fedora. Install it with `sudo dnf install ./DontLeaveUpdatesToFate-<version>-x86_64.rpm`. |
+| `DontLeaveUpdatesToFate-<version>-x86_64.pacman` | For Arch, CachyOS and relatives. Install it with `sudo pacman -U ./DontLeaveUpdatesToFate-<version>-x86_64.pacman`. The extension is `.pacman`, not `.pkg.tar.zst`; pacman reads the package by content. |
+| `DontLeaveUpdatesToFate-<version>-x86_64.AppImage` | Runs on any distro with no install: `chmod +x ./DontLeaveUpdatesToFate-<version>-x86_64.AppImage`, then run it. |
 
 Each release also carries the `SHA256SUMS` file the updater checks against. The Linux builds are
 **unsigned**, like the others.

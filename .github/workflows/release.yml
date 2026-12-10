@@ -1,4 +1,4 @@
-# release.yml: build the three Windows artifacts for a tag, hash them, and attach them to a draft.
+# release.yml: build the Windows, macOS and Linux artifacts for a tag, hash them, and attach them to a draft.
 #
 # The point of automating this is not saving the ten minutes. It is the checksum file.
 #
@@ -24,8 +24,8 @@ permissions:
   contents: write
 
 jobs:
-  # The Mac build runs first on a macOS runner and hands its dmg to the Windows job, which hashes every
-  # artifact into the one SHA256SUMS file the updater reads and drafts the release.
+  # The Mac and Linux builds run first, each on its own runner, and hand their artifacts to the Windows
+  # job, which hashes every artifact into the one SHA256SUMS file the updater reads and drafts the release.
   build-mac:
     name: Build the Mac dmg
     runs-on: macos-latest
@@ -59,8 +59,50 @@ jobs:
           path: dist/*.dmg
           if-no-files-found: error
 
+  build-linux:
+    name: Build the Linux packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # electron-builder shells out to rpmbuild (the rpm target) and bsdtar (the Arch package). Neither
+      # is guaranteed on the runner image, and a missing one fails late and unhelpfully.
+      - name: Install packaging tools
+        run: sudo apt-get install --no-install-recommends -y rpm libarchive-tools
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Electron fetches its binary the first time something imports it. Left to the tests, several
+      # workers do that at once and collide ('tr.pak: The file exists'), which failed a release build.
+      - name: Fetch the Electron binary
+        run: npx install-electron --no
+
+      - name: Verify
+        run: npm run verify
+
+      # Builds the three targets named in electron-builder.yml: rpm, pacman and AppImage.
+      - name: Build the Linux packages
+        run: npm run dist:linux
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-packages
+          path: |
+            dist/*-x86_64.AppImage
+            dist/*-x86_64.rpm
+            dist/*-x86_64.pacman
+          if-no-files-found: error
+
   build:
-    needs: build-mac
+    needs: [build-mac, build-linux]
     name: Build, hash and draft
     runs-on: windows-latest
     timeout-minutes: 40
@@ -114,6 +156,11 @@ jobs:
           name: mac-dmg
           path: dist
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-packages
+          path: dist
+
       - name: Write SHA256SUMS
         shell: pwsh
         run: |
@@ -122,7 +169,10 @@ jobs:
             "DontLeaveUpdatesToFate-$v-portable.exe",
             "DontLeaveUpdatesToFate-$v-setup.exe",
             "DontLeaveUpdatesToFate-$v.appx",
-            "DontLeaveUpdatesToFate-$v-arm64.dmg"
+            "DontLeaveUpdatesToFate-$v-arm64.dmg",
+            "DontLeaveUpdatesToFate-$v-x86_64.AppImage",
+            "DontLeaveUpdatesToFate-$v-x86_64.rpm",
+            "DontLeaveUpdatesToFate-$v-x86_64.pacman"
           )
 
           $lines = foreach ($name in $names) {
@@ -158,6 +208,9 @@ jobs:
             "dist/DontLeaveUpdatesToFate-$v-setup.exe",
             "dist/DontLeaveUpdatesToFate-$v.appx",
             "dist/DontLeaveUpdatesToFate-$v-arm64.dmg",
+            "dist/DontLeaveUpdatesToFate-$v-x86_64.AppImage",
+            "dist/DontLeaveUpdatesToFate-$v-x86_64.rpm",
+            "dist/DontLeaveUpdatesToFate-$v-x86_64.pacman",
             "dist/SHA256SUMS-$v.txt"
           )
 

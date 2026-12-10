@@ -9,7 +9,7 @@ That goes to the maintainer and nobody else, and it stays private until there is
 disclosure. Please use it rather than a public issue.
 
 Useful things to include: the version from **Settings → About**, which install kind you are on
-(installer, portable, rpm, Arch package or AppImage), whether the run was elevated, and the steps that produce the behaviour. An
+(installer, portable, `.rpm`, `.pacman` or `.AppImage`), whether the run was elevated, and the steps that produce the behaviour. An
 exported log is close to ideal: it records the app version, the OS build, the elevation state and
 every command that ran, which is most of a reproduction already. Read it before you attach it; it also
 lists the packages installed on your machine.
