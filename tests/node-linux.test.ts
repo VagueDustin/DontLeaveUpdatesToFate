@@ -113,7 +113,7 @@ describe('npm scan', () => {
     runCommandMock.mockReset();
   });
 
-  it('holds packages under /usr/lib/node_modules as Managed by dnf', async () => {
+  it('does not list packages under /usr/lib/node_modules, and says how many it left out', async () => {
     managerMock.mockResolvedValue('dnf');
     const outdated = readFixture('npm-outdated-linux-fedora.json');
     runCommandMock.mockImplementation(async (o: RunOptions) =>
@@ -121,12 +121,13 @@ describe('npm scan', () => {
         ? commandResult({ code: 1, stdout: outdated, lines: outdated.split('\n') })
         : commandResult({ stdout: '/usr/lib/node_modules\n' }),
     );
-    const items = await npmProvider.scan(infoFor('npm', '/usr/bin/npm'), rt);
-    expect(items.map((i) => i.id).sort()).toEqual(['corepack', 'npm']);
-    for (const row of items) expect(row).toMatchObject({ pinned: true, source: 'Managed by dnf' });
+    const lines: string[] = [];
+    const items = await npmProvider.scan(infoFor('npm', '/usr/bin/npm'), { ...rt, emit: (text) => void lines.push(text) });
+    expect(items).toEqual([]);
+    expect(lines).toContain('2 packages managed by dnf are not listed.');
   });
 
-  it('says pacman on Arch, and leaves a package in the user’s own prefix offered', async () => {
+  it('says pacman on Arch, says package for one, and leaves a package in the user’s own prefix offered', async () => {
     managerMock.mockResolvedValue('pacman');
     const outdated = JSON.stringify({
       typescript: { current: '5.0.0', wanted: '5.9.0', latest: '5.9.0', location: '/home/dev/.nvm/versions/node/v22/lib/node_modules/typescript' },
@@ -135,9 +136,24 @@ describe('npm scan', () => {
     runCommandMock.mockImplementation(async (o: RunOptions) =>
       o.args[0] === 'outdated' ? commandResult({ code: 1, stdout: outdated, lines: [outdated] }) : commandResult({ stdout: '/x\n' }),
     );
-    const items = await npmProvider.scan(infoFor('npm', '/usr/bin/npm'), rt);
-    expect(items.find((i) => i.id === 'npm')).toMatchObject({ pinned: true, source: 'Managed by pacman' });
+    const lines: string[] = [];
+    const items = await npmProvider.scan(infoFor('npm', '/usr/bin/npm'), { ...rt, emit: (text) => void lines.push(text) });
+    expect(items.find((i) => i.id === 'npm')).toBeUndefined();
+    expect(lines).toContain('1 package managed by pacman is not listed.');
     expect(items.find((i) => i.id === 'typescript')).toMatchObject({ pinned: false, source: 'global' });
+  });
+
+  it('says nothing when no package is left out', async () => {
+    managerMock.mockResolvedValue('dnf');
+    const outdated = JSON.stringify({
+      typescript: { current: '5.0.0', wanted: '5.9.0', latest: '5.9.0', location: '/home/dev/.nvm/versions/node/v22/lib/node_modules/typescript' },
+    });
+    runCommandMock.mockImplementation(async (o: RunOptions) =>
+      o.args[0] === 'outdated' ? commandResult({ code: 1, stdout: outdated, lines: [outdated] }) : commandResult({ stdout: '/x\n' }),
+    );
+    const lines: string[] = [];
+    await npmProvider.scan(infoFor('npm', '/usr/bin/npm'), { ...rt, emit: (text) => void lines.push(text) });
+    expect(lines.filter((l) => l.includes('not listed'))).toEqual([]);
   });
 });
 

@@ -16,7 +16,7 @@ import { dirname } from 'node:path';
 import type { ProviderId, UpdateItem } from '../../shared/types.js';
 import { assertSafeArg, type CommandResult } from '../exec.js';
 import { isAbsolutePath, safeJoin } from '../paths.js';
-import { managedByWording, systemManager } from '../platform/distro.js';
+import { notListedLine, systemManager } from '../platform/distro.js';
 import { platform } from '../platform/index.js';
 import { PKEXEC_UNAVAILABLE } from '../platform/polkit.js';
 import { parseLooseJson } from '../text.js';
@@ -82,13 +82,16 @@ function parseOutdated(
 /** Where the distro installs Node modules; what lives here is its package manager's to update. */
 const DISTRO_NODE_MODULES = '/usr/lib/node_modules/';
 
-/** On Linux, hold back the rows whose package sits in the distro's own module directory. */
-async function holdDistroPackages(items: UpdateItem[]): Promise<UpdateItem[]> {
-  if (platform.id !== 'linux' || !items.some((i) => i.location?.startsWith(DISTRO_NODE_MODULES))) return items;
-  const owner = managedByWording(await systemManager());
-  return items.map((item) =>
-    item.location?.startsWith(DISTRO_NODE_MODULES) ? { ...item, pinned: true, source: owner } : item,
-  );
+/**
+ * On Linux, leave out the rows whose package sits in the distro's own module directory: its package
+ * manager updates them, so listing them would only offer what the app must not do. Says how many.
+ */
+async function dropDistroPackages(items: UpdateItem[], rt: ProviderRuntime): Promise<UpdateItem[]> {
+  if (platform.id !== 'linux') return items;
+  const own = items.filter((i) => !i.location?.startsWith(DISTRO_NODE_MODULES));
+  const dropped = items.length - own.length;
+  if (dropped > 0) rt.emit(notListedLine(dropped, await systemManager()), 'system');
+  return own;
 }
 
 /** Can this user create files in `dir` (or, when it does not exist yet, in the folder above it)? */
@@ -208,7 +211,7 @@ export const npmProvider: Provider = {
 
     const failure = scanFailed(result, items.length);
     if (failure) throw new Error(failure);
-    return holdDistroPackages(items);
+    return dropDistroPackages(items, rt);
   },
 
   async upgrade(item, info, rt): Promise<CommandResult> {
@@ -238,7 +241,7 @@ export const pnpmProvider: Provider = {
 
     const failure = scanFailed(result, items.length);
     if (failure) throw new Error(failure);
-    return holdDistroPackages(items);
+    return dropDistroPackages(items, rt);
   },
 
   async upgrade(item, info, rt): Promise<CommandResult> {

@@ -17,7 +17,7 @@ import { join, normalize, sep } from 'node:path';
 import type { ProviderEnvironment, UpdateItem } from '../../shared/types.js';
 import type { CommandResult } from '../exec.js';
 import { runCommand, type CommandResult as Result } from '../exec.js';
-import { isDistroPath, managedByWording, systemManager, type SystemManager } from '../platform/distro.js';
+import { isDistroPath, managedByWording, notListedLine, systemManager, type SystemManager } from '../platform/distro.js';
 import { platform } from '../platform/index.js';
 import { pathExists, pathFor } from '../paths.js';
 import { parseLooseJson } from '../text.js';
@@ -588,7 +588,7 @@ export const pipProvider: Provider = {
     );
 
     /*
-      On Linux a Python under /usr is the distro's: what it ships is held back, and what lives in the
+      On Linux a Python under /usr is the distro's: what it ships is left out, and what lives in the
       user site is offered (or held, where PEP 668 refuses even that). What decides it is learned once
       per such interpreter.
     */
@@ -626,6 +626,7 @@ export const pipProvider: Provider = {
 
       const parsed = parseLooseJson<PipOutdated[]>(result.stdout);
       let count = 0;
+      let notListed = 0;
 
       if (Array.isArray(parsed)) {
         const latest: Record<string, string> = {};
@@ -648,6 +649,9 @@ export const pipProvider: Provider = {
           const distroHold = facts
             ? linuxPipHold({ manager, location, ...facts })
             : null;
+          // The distro's own rows are its manager's to update, so they are left out, not held. The
+          // user site stays listed (held only where PEP 668 refuses pip there).
+          const distroOwned = distroHold !== null && distroHold !== PEP_668_REASON;
           // "Managed by dnf" stands alone, as on macOS; a reason is prefixed with its Python.
           const distroSource = distroHold?.startsWith('Managed by') ? distroHold : `${env.label} · ${distroHold}`;
           const item = buildItem({
@@ -660,12 +664,16 @@ export const pipProvider: Provider = {
             pinned: Boolean(env.managedBy) || distroHold !== null || reason !== undefined,
             location,
           });
-          if (item) {
-            items.push(item);
-            count++;
+          if (!item) continue;
+          if (distroOwned) {
+            notListed++;
+            continue;
           }
+          items.push(item);
+          count++;
         }
       }
+      if (notListed > 0) rt.emit(notListedLine(notListed, manager), 'system');
 
       const failure = scanFailed(result, count);
       if (failure) failures.push(`${env.label}: ${failure}`);
@@ -705,7 +713,7 @@ export const pipProvider: Provider = {
     const userSite = item.location ? await userSiteOf(python, rt.signal) : null;
     const distro = platform.id === 'linux' ? await distroInterpreter(python) : null;
     if (distro) {
-      // The scan holds these rows; this is the same rule again for a row that reaches here anyway.
+      // The scan leaves these rows out; this is the same rule again for a row that reaches here anyway.
       const hold = linuxPipHold({
         interpreter: distro,
         hasMarker: await hasExternallyManagedMarker(python, rt.timeoutMs),

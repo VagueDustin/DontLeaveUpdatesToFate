@@ -171,15 +171,15 @@ describe.skipIf(process.platform === 'win32')('pip scan and upgrade on a distro 
   const userOwned = new Set(['httpx', 'idna']);
   const calls: RunOptions[] = [];
 
-  function stub(): void {
+  function stub(listed: string = outdated): void {
     runCommandMock.mockImplementation(async (options: RunOptions) => {
       calls.push(options);
       const input = options.input ?? '';
-      if (options.args.includes('list')) return commandResult({ stdout: outdated, lines: [outdated] });
+      if (options.args.includes('list')) return commandResult({ stdout: listed, lines: [listed] });
       if (input.includes('getusersitepackages')) return commandResult({ stdout: `${USER_SITE}\n` });
       if (input.includes('"stdlib"')) return commandResult({ stdout: `${stdlib}\n` });
       if (input.includes('distributions()') && !input.includes('latest = ')) {
-        const names = (JSON.parse(outdated) as Array<{ name: string }>).map((p) => p.name);
+        const names = (JSON.parse(listed) as Array<{ name: string }>).map((p) => p.name);
         const located = Object.fromEntries(
           names.map((n) => [n.toLowerCase(), `${userOwned.has(n.toLowerCase()) ? USER_SITE : SYSTEM_SITE}/${n.toLowerCase()}`]),
         );
@@ -225,15 +225,41 @@ describe.skipIf(process.platform === 'win32')('pip scan and upgrade on a distro 
 
   const bySource = (items: UpdateItem[], pinned: boolean): UpdateItem[] => items.filter((i) => i.pinned === pinned);
 
-  it('Fedora: holds the system site as Managed by dnf and offers the user site', async () => {
-    managerMock.mockResolvedValue('dnf');
-    const items = await pipProvider.scan(info, rt);
+  const systemRows = (): string[] =>
+    (JSON.parse(outdated) as Array<{ name: string }>).map((p) => p.name).filter((n) => !userOwned.has(n.toLowerCase()));
+  const said = (): { rt: ProviderRuntime; lines: string[] } => {
+    const lines: string[] = [];
+    return { rt: { ...rt, emit: (text) => void lines.push(text) }, lines };
+  };
 
-    const offered = bySource(items, false).map((i) => i.id).sort();
-    expect(offered).toEqual(['httpx', 'idna']);
-    for (const item of bySource(items, true)) expect(item.source).toBe('Managed by dnf');
-    expect(items.find((i) => i.id === 'click')).toMatchObject({ pinned: true, source: 'Managed by dnf' });
+  it('Fedora: does not list the system site, says how many it left out, and offers the user site', async () => {
+    managerMock.mockResolvedValue('dnf');
+    const { rt: talking, lines } = said();
+    const items = await pipProvider.scan(info, talking);
+
+    expect(items.map((i) => i.id).sort()).toEqual(['httpx', 'idna']);
+    expect(items.every((i) => !i.pinned)).toBe(true);
+    expect(items.find((i) => i.id === 'click')).toBeUndefined();
     expect(items.find((i) => i.id === 'httpx')).toMatchObject({ pinned: false, source: 'Python 3.15 · system' });
+    expect(lines).toContain(`${systemRows().length} packages managed by dnf are not listed.`);
+  });
+
+  it('says package, not packages, for one, and says nothing when none were left out', async () => {
+    managerMock.mockResolvedValue('dnf');
+    const all = JSON.parse(outdated) as Array<{ name: string }>;
+    const one = JSON.stringify(all.filter((p) => userOwned.has(p.name.toLowerCase()) || p.name === systemRows()[0]));
+    const onlyUser = JSON.stringify(all.filter((p) => userOwned.has(p.name.toLowerCase())));
+    for (const [json, expected] of [
+      [one, '1 package managed by dnf is not listed.'],
+      [onlyUser, null],
+    ] as const) {
+      runCommandMock.mockReset();
+      stub(json);
+      const { rt: talking, lines } = said();
+      await pipProvider.scan(info, talking);
+      const notListed = lines.filter((l) => l.includes('not listed'));
+      expect(notListed).toEqual(expected ? [expected] : []);
+    }
   });
 
   it('Fedora: upgrades a user-site package with --user, and never with --break-system-packages', async () => {
@@ -249,23 +275,40 @@ describe.skipIf(process.platform === 'win32')('pip scan and upgrade on a distro 
     expect(calls.flatMap((c) => c.args)).not.toContain('--break-system-packages');
   });
 
+  /** A row as the scan used to produce it for a system-site package, handed straight to upgrade(). */
+  const systemRow = (id: string): UpdateItem => ({
+    key: `pip:3.15:${id}`,
+    provider: 'pip',
+    environment: '3.15',
+    id,
+    name: id,
+    currentVersion: '1.0.0',
+    availableVersion: '2.0.0',
+    source: 'Python 3.15 · system',
+    pinned: false,
+    uncertain: false,
+    local: false,
+    location: `${SYSTEM_SITE}/${id}`,
+  });
+
   it('Fedora: refuses to upgrade a system-site package that reaches it anyway', async () => {
     managerMock.mockResolvedValue('dnf');
-    const items = await pipProvider.scan(info, rt);
-    const click = items.find((i) => i.id === 'click')!;
+    const click = systemRow('click');
 
     calls.length = 0;
     await expect(pipProvider.upgrade(click, info, rt)).rejects.toThrow(/Managed by dnf, so click was not upgraded with pip/);
     expect(calls.some((c) => c.args.includes('install'))).toBe(false);
   });
 
-  it('Arch: holds the system site as Managed by pacman and the user site with the PEP 668 reason', async () => {
+  it('Arch: does not list the system site, and holds the user site with the PEP 668 reason', async () => {
     managerMock.mockResolvedValue('pacman');
     await writeFile(join(stdlib, 'EXTERNALLY-MANAGED'), '[externally-managed]\n');
-    const items = await pipProvider.scan(info, rt);
+    const { rt: talking, lines } = said();
+    const items = await pipProvider.scan(info, talking);
 
     expect(bySource(items, false)).toEqual([]);
-    expect(items.find((i) => i.id === 'click')).toMatchObject({ pinned: true, source: 'Managed by pacman' });
+    expect(items.map((i) => i.id).sort()).toEqual(['httpx', 'idna']);
+    expect(lines).toContain(`${systemRows().length} packages managed by pacman are not listed.`);
     expect(items.find((i) => i.id === 'httpx')).toMatchObject({
       pinned: true,
       source: `Python 3.15 · system · ${PEP_668_REASON}`,
@@ -284,7 +327,7 @@ describe.skipIf(process.platform === 'win32')('pip scan and upgrade on a distro 
     expect(runCommandMock.mock.calls.flatMap(([o]) => (o as RunOptions).args)).not.toContain('--break-system-packages');
   });
 
-  it('treats a link to a distro Python as the distro Python: holds its system site, and refuses to upgrade there', async () => {
+  it('treats a link to a distro Python as the distro Python: hides its system site, and refuses to upgrade there', async () => {
     managerMock.mockResolvedValue('dnf');
     // /usr/local/bin/python3 -> /usr/bin/python3.13, say. /usr/bin/env stands in for the distro
     // interpreter: it exists on every POSIX system, and the interpreter itself never runs here.
@@ -296,11 +339,11 @@ describe.skipIf(process.platform === 'win32')('pip scan and upgrade on a distro 
       environments: [{ id: '3.15', label: 'Python 3.15 · system', path: linked, managedBy: null }],
     };
     const items = await pipProvider.scan(linkedInfo, rt);
-    expect(items.find((i) => i.id === 'click')).toMatchObject({ pinned: true, source: 'Managed by dnf' });
+    expect(items.find((i) => i.id === 'click')).toBeUndefined();
     expect(items.find((i) => i.id === 'httpx')).toMatchObject({ pinned: false });
 
     calls.length = 0;
-    const click = items.find((i) => i.id === 'click')!;
+    const click = systemRow('click');
     await expect(pipProvider.upgrade(click, linkedInfo, rt)).rejects.toThrow(/Managed by dnf, so click was not upgraded with pip/);
     expect(calls.some((c) => c.args.includes('install'))).toBe(false);
   });

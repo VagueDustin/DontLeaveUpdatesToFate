@@ -275,11 +275,14 @@ be untrusted by pacman until you sign it locally: `sudo pacman-key --lsign-key <
 The app never overwrites files a system package manager installed, and pip never gets
 `--break-system-packages`.
 
-- **pip.** Packages in a distro Python's system site are held with "Managed by dnf" or "Managed by
-  pacman". On a system whose Python is marked externally managed (PEP 668, as on Arch and CachyOS) the
-  user-site packages are held too, with the reason, because pip would refuse them.
-- **npm and pnpm.** Global packages under `/usr/lib/node_modules` are the distro's and are held. npm
-  globals under a prefix you cannot write (often `/usr/local`) upgrade through the polkit dialog.
+- **pip.** Packages in a distro Python's system site are not listed, and the log says how many were
+  left out. The distro's own manager updates them: a newer version often exists upstream, but the distro
+  has not shipped it yet, and pip must not replace files the distro owns. On a system whose Python is
+  marked externally managed (PEP 668, as on Arch and CachyOS) the user-site packages are held, with the
+  reason, because pip would refuse them.
+- **npm and pnpm.** Global packages under `/usr/lib/node_modules` are the distro's and are not listed,
+  for the same reason. npm globals under a prefix you cannot write (often `/usr/local`) upgrade through
+  the polkit dialog.
 - **cargo and rustup** installed under `/usr`: the distro updates the tools themselves, so a distro
   rustup's own self-update row is held. Its toolchains live in `~/.rustup` and are offered, and so are
   the crates a distro cargo installed, which live in `~/.cargo` (no distro package manager updates
