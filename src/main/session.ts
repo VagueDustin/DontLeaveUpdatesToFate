@@ -1059,7 +1059,7 @@ export class Session {
  */
 // On a Mac the census checks /Applications, which only cask and App Store updates replace.
 // On Linux the census reads the launcher directories, which rpm packages install into.
-const SHORTCUT_WRITING_PROVIDERS = new Set<ProviderId>(['winget', 'chocolatey', 'scoop', 'brew-cask', 'mas', 'dnf']);
+const SHORTCUT_WRITING_PROVIDERS = new Set<ProviderId>(['winget', 'chocolatey', 'scoop', 'brew-cask', 'mas', 'dnf', 'flatpak']);
 
 function touchesShortcuts(items: readonly UpdateItem[]): boolean {
   return items.some((item) => SHORTCUT_WRITING_PROVIDERS.has(item.provider));

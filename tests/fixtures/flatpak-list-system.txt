@@ -1,0 +1,15 @@
+com.discordapp.Discord	1.0.173	stable	06f81b810dee
+com.mattjakeman.ExtensionManager	0.7.0	stable	098188a7bfb8
+org.freedesktop.Platform	freedesktop-sdk-26.08.6	26.08	55c0997eecae
+org.freedesktop.Platform.GL.default	26.2.7	25.08	faea141e54b9
+org.freedesktop.Platform.GL.default	26.2.7	25.08-extra	ea550d0bdbaa
+org.freedesktop.Platform.GL.default	26.2.8	26.08	6e13eeacd3ed
+org.freedesktop.Platform.GL.default	26.2.8	26.08-extra	1e76ee77484e
+org.freedesktop.Platform.VAAPI.Intel		25.08	f68c296a49c5
+org.freedesktop.Platform.VAAPI.Intel		26.08	14d1a915669f
+org.freedesktop.Platform.codecs-extra		25.08-extra	3bf3b955b022
+org.freedesktop.Platform.codecs-extra		26.08-extra	489bb3dc0967
+org.freedesktop.Sdk.Extension.node10	10.20.1	18.08	d4a9cfd573c0
+org.gnome.NetworkDisplays	0.99.0	stable	8d6427834658
+org.gnome.Platform		50	8b37fd23bea4
+org.gnome.Platform		51	8faa5f26ba39

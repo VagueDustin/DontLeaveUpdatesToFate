@@ -21,6 +21,7 @@ export const PROVIDER_IDS = [
   'mas',
   'softwareupdate',
   'dnf',
+  'flatpak',
   'uv-tool',
   'uv-python',
   'npm',

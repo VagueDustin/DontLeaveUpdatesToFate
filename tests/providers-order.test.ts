@@ -37,7 +37,7 @@ describe('providersFor', () => {
 describe('providersFor linux', () => {
   it('lists the Linux providers, with no Windows or macOS system source', () => {
     const ids = providersFor('linux').map((p) => p.id);
-    expect(ids).toEqual(['dnf', 'uv-tool', 'uv-python', 'npm', 'pnpm', 'pip', 'cargo', 'rustup']);
+    expect(ids).toEqual(['dnf', 'flatpak', 'uv-tool', 'uv-python', 'npm', 'pnpm', 'pip', 'cargo', 'rustup']);
     for (const foreign of ['winget', 'chocolatey', 'scoop', 'brew', 'brew-cask', 'mas', 'softwareupdate']) {
       expect(ids).not.toContain(foreign);
     }
