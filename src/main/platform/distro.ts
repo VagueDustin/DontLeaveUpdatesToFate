@@ -38,6 +38,14 @@ export function managedByWording(manager: SystemManager | null): string {
   return `Managed by ${manager ?? 'the system'}`;
 }
 
+/** The scan log line for packages the distro owns and the app leaves out: "3 packages managed by dnf are not listed." */
+export function notListedLine(count: number, manager: SystemManager | null): string {
+  const who = manager ?? 'the system';
+  return count === 1
+    ? `1 package managed by ${who} is not listed.`
+    : `${count} packages managed by ${who} are not listed.`;
+}
+
 /**
  * Does this path belong to the distro? Everything under /usr except /usr/local, which is the
  * administrator's, and the /bin and /sbin links into it.
