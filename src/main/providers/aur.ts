@@ -132,6 +132,14 @@ async function pkexecPath(helperBinary: string): Promise<string> {
   return elevation.wrap(helperBinary, []).file;
 }
 
+/**
+ * The time one AUR batch may take: the per-package timeout for each package, since every one is a
+ * download and a build of its own, and never less than an hour.
+ */
+export function aurBatchTimeoutMs(perPackageMs: number, count: number): number {
+  return Math.max(perPackageMs * Math.max(count, 1), 60 * 60 * 1000);
+}
+
 async function upgradeAur(items: UpdateItem[], binary: string, rt: ProviderRuntime): Promise<CommandResult> {
   const helper = helperOf(binary);
   const mode = rt.options.signingKeys;
@@ -141,6 +149,7 @@ async function upgradeAur(items: UpdateItem[], binary: string, rt: ProviderRunti
   rt.emit(AUR_PASSWORD_NOTE, 'system');
   // As the user, never through pkexec itself: the helper calls pkexec for each install step.
   const result = await run(rt, binary, aurUpgradeArgs(helper, mode, pkexec, names), {
+    timeoutMs: aurBatchTimeoutMs(rt.timeoutMs, items.length),
     extraEnv: AUR_ENV,
     ...(aurNeedsAnswers(helper, mode) ? { answer: aurAnswer() } : {}),
   });

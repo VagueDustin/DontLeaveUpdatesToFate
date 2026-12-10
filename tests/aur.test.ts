@@ -58,6 +58,7 @@ import {
   AUR_MISSING,
   aurAnswer,
   aurProvider,
+  aurBatchTimeoutMs,
   aurUpgradeArgs,
   helperOf,
   parseAurOutdated,
@@ -419,6 +420,18 @@ describe('AUR upgradeMany', () => {
     expect(call.answer).toBeUndefined();
     expect(result.viaPkexec).toBeFalsy();
     expect(__test.classify('aur', result).status).toBe('success');
+  });
+
+  it('gives the batch one timeout per package, and never less than an hour', async () => {
+    expect(aurBatchTimeoutMs(900_000, 5)).toBe(4_500_000);
+    expect(aurBatchTimeoutMs(900_000, 1)).toBe(3_600_000);
+    expect(aurBatchTimeoutMs(60_000, 2)).toBe(3_600_000);
+    expect(aurBatchTimeoutMs(1_800_000, 3)).toBe(5_400_000);
+
+    const calls = stub(commandResult());
+    const { rt } = harness();
+    await aurProvider.upgradeMany!([row('a'), row('b'), row('c')], infoFor('paru'), { ...rt, timeoutMs: 1_500_000 });
+    expect(calls[0]!.timeoutMs).toBe(4_500_000);
   });
 
   it('says in the log, before the command, that there may be more than one password prompt', async () => {

@@ -522,11 +522,25 @@ export class Session {
 
     const steps = planRunSteps(items, (id) => typeof getProvider(id)?.upgradeMany === 'function');
     let position = 0;
+    // pacman -Syu syncs the databases first, so after it fails the AUR helper would install repo
+    // dependencies from newer databases onto an older system: a partial upgrade. Those rows are skipped.
+    let systemUpgradeUnfinished = false;
     for (const step of steps) {
       const at = { index: position, total: items.length };
       position += step.items.length;
+      const id = step.items[0]!.provider;
+      if (id === 'aur' && systemUpgradeUnfinished && !abort.signal.aborted) {
+        for (const item of step.items) {
+          this.patchJob(item.key, { status: 'skipped', detail: AUR_AFTER_FAILED_UPGRADE, retryable: false });
+        }
+        this.log.append(AUR_AFTER_FAILED_UPGRADE, 'warn', { provider: id });
+        continue;
+      }
       if (step.batch) await this.upgradeBatch(step.items, at, abort.signal, timeoutMs);
       else await this.upgradeOne(step.items[0]!, at, abort.signal, timeoutMs);
+      if (id === 'pacman' && step.items.some((item) => this.jobStatus(item.key) !== 'success')) {
+        systemUpgradeUnfinished = true;
+      }
     }
 
     // Exit code 0 is the installer's word for it. Ask the manager whether the version actually moved.
@@ -1047,6 +1061,10 @@ export class Session {
     return census;
   }
 
+  private jobStatus(key: string): JobState['status'] | undefined {
+    return this.runState.jobs.find((job) => job.key === key)?.status;
+  }
+
   private patchJob(key: string, patch: Partial<JobState>): void {
     this.runState = {
       ...this.runState,
@@ -1400,6 +1418,10 @@ export interface RunStep<T> {
   batch: boolean;
   items: T[];
 }
+
+/** Why a run's AUR rows were skipped: its pacman step (the full system upgrade) did not succeed. */
+export const AUR_AFTER_FAILED_UPGRADE =
+  'The full system upgrade did not finish, so AUR packages were not built against a half-updated system.';
 
 /**
  * Split the run queue into steps.
