@@ -44,7 +44,9 @@ deserves to know which behaviours are intentional:
 - **On Linux, administrator rights come from polkit.** Commands that need root run through `pkexec`,
   which shows the desktop's own password dialog once per privileged command. The password goes from the
   dialog to polkit; the app never sees, stores or logs it. The app is never run as root, installs no
-  polkit policy, and uses absolute paths for what it wraps because pkexec clears the environment. A
+  polkit policy, and uses absolute paths for the commands it wraps itself because pkexec clears the
+  environment. An AUR helper is the exception: it runs as the user, is handed pkexec as its sudo
+  replacement, and resolves pacman itself. A
   package transaction running as root is never killed, by Cancel or by a timeout, because stopping one
   midway can leave a system half upgraded; the app finishes it and then stops. If you find a way to make
   the app run something as root that the user did not select, that is a genuine vulnerability.

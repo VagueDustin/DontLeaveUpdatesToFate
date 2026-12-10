@@ -52,7 +52,7 @@ const LOCAL_DB = '/var/lib/pacman/local';
 const ACCEPT_IN_TERMINAL = 'Accept it once in a terminal with: sudo pacman -Syu';
 
 /** Both scan routes need fakeroot: pacman refuses `-Sy` to an unprivileged user, even into a private copy. */
-const NEEDS_TOOLS = 'Install pacman-contrib and fakeroot to list updates safely.';
+const NEEDS_TOOLS = 'Install fakeroot to list updates safely.';
 
 // ── probe ───────────────────────────────────────────────────────────────────────────────────────
 

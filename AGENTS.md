@@ -76,8 +76,9 @@ On Linux, if the Wayland dev run misbehaves, use `npx electron-vite dev -- --ozo
   prompt's handling only with a container run (`scripts/check-*-keys.mjs`) to prove it.
 - **pip never gets `--break-system-packages`,** and the app never installs an AUR helper or a polkit
   policy, never runs as root, and never reads or logs a password.
-- **No `shell: true`, and nothing spawned outside `exec.ts`.** Arguments go through the
-  metacharacter deny-list and package ids through the allow-list. Scripts reach interpreters via
+- **No `shell: true`, and nothing spawned outside `exec.ts`,** except the detached helpers that must
+  outlive the app (`handover.ts`, `platform/mac-update.ts`, `platform/linux-update.ts`). Arguments go
+  through the metacharacter deny-list and package ids through the allow-list. Scripts reach interpreters via
   stdin or `-EncodedCommand`, never as quoted command-line strings.
 - Any path interpolated into a generated PowerShell script goes through `psQuote`
   (`src/main/handover.ts`); keep `tests/handover.test.ts` covering it.

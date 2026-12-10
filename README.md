@@ -226,7 +226,8 @@ light up a second system source. In the order the sidebar lists them:
 **Chosen by hand, never by "Select all".** AUR rows are build scripts written by strangers, and an
 unattended upgrade skips the review step the helper normally offers, so they are left out of "Update
 all" and have to be ticked deliberately, like a major macOS upgrade. Firmware rows are the same: a
-firmware update is not something to sweep up with the rest. An AUR upgrade can ask for the password more
+firmware update is not something to sweep up with the rest. The scan summary counts them apart from the
+updates waiting, as "chosen by hand only". An AUR upgrade can ask for the password more
 than once, one per install step, and the log says so before it starts. A firmware update needs a restart,
 which the app never does for you.
 
@@ -237,13 +238,20 @@ leave the system unable to boot or run, so the app does not offer that. The scan
 "Full system upgrade"**, whose version column reads "N packages", and the packages with their versions
 are in the log and the row's detail pane. Upgrading always runs `pacman -Syu`, never anything partial.
 
-Listing updates needs `checkupdates` (from `pacman-contrib`) and `fakeroot`. Without them the source says
-"Install pacman-contrib and fakeroot to list updates safely." and offers nothing. Either way a scan syncs
-a private copy of the databases and never runs `pacman -Sy` against the live ones.
+Listing updates needs `fakeroot`. With `checkupdates` (from `pacman-contrib`) the scan uses it; without
+it the app does the same thing itself, a sync of its own private copy of the databases. Without
+`fakeroot` the source says "Install fakeroot to list updates safely." and offers nothing. Either way a
+scan never runs `pacman -Sy` against the live databases.
 
 If an upgrade fails after the databases were synced (for example because pacman refused a signing key),
 the sync databases are **newer than the installed packages until the next full upgrade**. Until then, do
 not install single packages with `pacman -S`; run the full upgrade, or fix the cause and let the app do it.
+For the same reason, when the full system upgrade in a run does not succeed, that run's AUR rows are
+skipped with "The full system upgrade did not finish, so AUR packages were not built against a
+half-updated system."
+
+An AUR batch may take the per-package timeout (Settings) once for every package in it, and at least an
+hour, because each package is a download and a build of its own.
 
 #### Signing keys
 
@@ -255,7 +263,9 @@ has two values:
   it installs anything where the manager allows it, and the message names the repository and key and says
   to accept it once in a terminal (for example `sudo dnf upgrade`). Other sources in the run carry on.
 - **Accept and log.** Keys offered by repositories already configured on the system are accepted, each
-  written to the log as a warning with its id, fingerprint and repository, and the run summary counts them.
+  written to the log as a warning with what the tool reports about it (its id, and the fingerprint and
+  repository where the tool names them; pacman names some keys only by a 16-digit id), and the run summary
+  counts them.
 
 **A scan never imports a key, whatever the setting says.** On CachyOS an accepted repository key can still
 be untrusted by pacman until you sign it locally: `sudo pacman-key --lsign-key <id>`.
@@ -270,7 +280,10 @@ The app never overwrites files a system package manager installed, and pip never
   user-site packages are held too, with the reason, because pip would refuse them.
 - **npm and pnpm.** Global packages under `/usr/lib/node_modules` are the distro's and are held. npm
   globals under a prefix you cannot write (often `/usr/local`) upgrade through the polkit dialog.
-- **cargo and rustup** installed under `/usr` are held; the distro updates them.
+- **cargo and rustup** installed under `/usr`: the distro updates the tools themselves, so a distro
+  rustup's own self-update row is held. Its toolchains live in `~/.rustup` and are offered, and so are
+  the crates a distro cargo installed, which live in `~/.cargo` (no distro package manager updates
+  either).
 
 #### Not supported
 
@@ -303,10 +316,17 @@ whole dnf or pacman upgrade, and possibly several for an AUR batch. If the dialo
 says the password was not entered, and if the desktop session has no polkit agent it says that instead.
 Scans never need it.
 
-**A root transaction is never killed.** Cancel, or a timeout, before the password is answered simply
-abandons the step. After a dnf or pacman transaction has started, Cancel stops the queue behind it and the
-log says "Finishing the dnf transaction, then stopping": killing a package transaction midway is how a
-system ends up half upgraded. The per-package timeout does not kill it either; the app keeps waiting.
+**A root transaction is never killed.** Cancel before the command starts abandons the step. Once the
+command has started it is never signalled, even while the password dialog is still showing: the app
+cannot tell whether the dialog has been answered. The dialog stays up; dismiss it yourself to stop there,
+because if the password is entered after Cancel, the transaction runs. Cancel stops the queue behind it
+and the log says "Finishing the transaction, then stopping.": killing a package transaction midway is how
+a system ends up half upgraded. The per-package timeout does not kill it either; the app keeps waiting.
+
+**The app stays open until a system update finishes.** Closing the window or quitting while a root
+transaction runs is held: the log and a notice say "A system update is still finishing. The app will
+close when it is done.", nothing else in the run starts, and the app closes by itself once the
+transaction exits. The transaction's output goes to the app, so quitting under it could stop it midway.
 
 **On Windows** the app deliberately starts **unelevated**, so scanning your npm globals doesn't need a
 UAC prompt. When a run needs administrator rights, use **Restart as admin** in the window bar.
@@ -332,6 +352,11 @@ proves**: the checksums come from the same release as the binary, so they catch 
 corrupted download and nothing more. Whether the release itself is honest is what code signing answers,
 and these builds are not signed.
 
+**On Linux an update is never installed without a checksum.** When the release publishes no SHA-256 for
+the file, the AppImage, rpm or Arch package is not downloaded at all and the app says to get it by hand
+from the release page. When the checksums file could not be fetched, it says so and to try again. Windows
+and macOS fall back to checking the size, with a warning in the log.
+
 Each kind of install gets the right artifact and the right way of installing it:
 
 | Build | What "install" does |
@@ -339,7 +364,7 @@ Each kind of install gets the right artifact and the right way of installing it:
 | macOS | Closes the app; a helper mounts the downloaded disk image, swaps the new app into place, clears the quarantine flag and opens it. If anything fails, the current version stays and opens instead. |
 | Windows installed | Closes the app, then runs the installer's normal wizard. Not `/S`: silently replacing an application is not something software should do to someone, even at their own request. |
 | Windows portable | Closes the app, overwrites the exe you started with the new one, and starts it again. |
-| Linux AppImage | Closes the app; a shipped helper script waits for it to exit, swaps the new file in, marks it executable and opens it. Blocked, with the reason, when the file's folder is not writable. |
+| Linux AppImage | Closes the app; a shipped helper script waits for it to exit, copies the new file beside the old one, marks it executable, checks its SHA-256 again, and only then swaps it in and opens it. Any failure keeps and reopens the current version. Blocked, with the reason, when the file's folder is not writable. |
 | Linux rpm or Arch package | Downloads the matching package to Downloads and verifies it, shows it in Files, and shows the one command that installs it. It does not install it: replacing files a package manager owns is the package manager's job. |
 | Unpackaged (`npm run dev`) | Checks, but is never offered an artifact. |
 
