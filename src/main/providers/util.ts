@@ -155,6 +155,8 @@ export interface BuildItemInput {
   location?: string | null;
   /** The key of another manager's row for this same install; see `UpdateItem.ownerKey`. */
   ownerKey?: string;
+  /** Left out of Update all but selectable by hand; see `UpdateItem.deliberate`. */
+  deliberate?: boolean;
   /** softwareupdate only: its labels contain spaces and must be passed back verbatim. */
   allowSpaces?: boolean;
 }
@@ -195,6 +197,7 @@ export function buildItem(input: BuildItemInput): UpdateItem | null {
     local: hasLocalVersion(current) && !hasLocalVersion(available),
     location: input.location?.trim() || null,
     ...(input.ownerKey ? { ownerKey: input.ownerKey } : {}),
+    ...(input.deliberate ? { deliberate: true } : {}),
   };
 }
 

@@ -128,6 +128,12 @@ export interface UpdateItem {
    * that other row is really on offer; see `holdDuplicates` in session.ts.
    */
   ownerKey?: string;
+  /**
+   * True for an update that must be chosen deliberately: left out of Update all, yet selectable by
+   * hand. Like `local`, but set by the adapter (an AUR package, firmware) rather than read off the
+   * version string.
+   */
+  deliberate?: boolean;
 }
 
 export type ScanPhase = 'idle' | 'scanning' | 'done' | 'cancelled' | 'error';

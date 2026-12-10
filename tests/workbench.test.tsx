@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { JobState, ProviderInfo, UpdateItem } from '../src/shared/types.js';
+import { buildItem } from '../src/main/providers/util.js';
 import { fileManagerName } from '../src/shared/keys.js';
 import { App } from '../src/renderer/src/App.js';
 import { dockText } from '../src/renderer/src/components/RunDock.js';
@@ -191,6 +192,29 @@ describe('overriding a hold', () => {
     // the dependency one must win.
     const both = { ...ITEMS[6]!, pinned: true, source: 'Python 3.10 · user · torchvision needs torch==2.0.1' };
     expect(canOverride(both)).toBe(false);
+  });
+});
+
+describe('a row chosen deliberately', () => {
+  const chosen = item('pip', 'aur-thing', '1.0', '2.0', { deliberate: true });
+
+  it('is held out of Update all, with its own reason, yet can be chosen by hand', () => {
+    const rows = buildRows([chosen], [], PROVIDERS);
+    expect(rows[0]!.state).toBe('held');
+    expect(rows[0]!.note).toBe('Chosen by hand only.');
+    expect(queueOf(rows, new Set())).toEqual([]);
+    expect(canOverride(chosen)).toBe(true);
+  });
+
+  it('is marked by buildItem only when asked, and is not held by default', () => {
+    const input = { provider: 'pip' as const, id: 'six', current: '1.0', available: '1.1' };
+    expect(buildItem(input)?.deliberate).toBeUndefined();
+    expect(buildItem({ ...input, deliberate: true })?.deliberate).toBe(true);
+  });
+
+  it('a pin with no owner is still not overridable', () => {
+    expect(canOverride(item('chocolatey', 'x', '1', '2', { pinned: true, source: null }))).toBe(false);
+    expect(canOverride({ ...chosen, pinned: true })).toBe(false);
   });
 });
 
