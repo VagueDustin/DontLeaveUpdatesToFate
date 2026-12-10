@@ -25,7 +25,13 @@ import type {
 } from '../shared/types.js';
 import { platform } from './platform/index.js';
 import { fallbackEnv } from './platform/login-env.js';
-import { clearResolveCache, resolveBinary, runCommand } from './exec.js';
+import {
+  clearResolveCache,
+  resolveBinary,
+  runCommand,
+  uninterruptibleRunning,
+  whenUninterruptibleIdle,
+} from './exec.js';
 import { LogStore, suggestedLogName } from './logstore.js';
 import { SelfUpdater, type SelfUpdaterDeps } from './self-update.js';
 import { macResource } from './platform/mac.js';
@@ -38,6 +44,7 @@ import {
   startAppImageSwap,
 } from './platform/linux-update.js';
 import { bundleOf, macInstallLocationWritable, startMacSwap } from './platform/mac-update.js';
+import { QuitGuard, SYSTEM_UPDATE_FINISHING } from './quit-guard.js';
 import { Session } from './session.js';
 import { SettingsStore } from './settings.js';
 
@@ -134,6 +141,37 @@ let mainWindow: BrowserWindow | null = null;
 let session: Session | null = null;
 let settings: SettingsStore | null = null;
 let updater: SelfUpdater | null = null;
+
+/**
+ * Holds a close or quit while a root package transaction is running, then quits once it has exited.
+ * With nothing uninterruptible in flight (always, on Windows and macOS) every request goes straight
+ * through. See quit-guard.ts.
+ */
+const quitGuard = new QuitGuard({
+  busy: uninterruptibleRunning,
+  whenIdle: whenUninterruptibleIdle,
+  announce: () => {
+    trace('quit: held until the system update finishes');
+    session?.log.append(SYSTEM_UPDATE_FINISHING, 'warn');
+    // Nothing else starts behind the transaction; the log says "Finishing the transaction".
+    session?.cancelRun();
+    session?.log.drain();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: PRODUCT_NAME,
+        message: SYSTEM_UPDATE_FINISHING,
+        buttons: ['OK'],
+      });
+    }
+  },
+  quit: () => {
+    trace('quit: system update finished, quitting');
+    app.quit();
+  },
+});
 
 app.on('second-instance', () => {
   if (!mainWindow) return;
@@ -253,6 +291,11 @@ function createWindow(): BrowserWindow {
     void window.loadFile(join(import.meta.dirname, '../renderer/index.html'));
   }
 
+  // Closing the window quits the app, so it is held the same way while a system update runs.
+  window.on('close', (event) => {
+    if (!quitGuard.request()) event.preventDefault();
+  });
+
   window.on('closed', () => {
     mainWindow = null;
   });
@@ -336,6 +379,12 @@ function registerIpc(current: Session, store: SettingsStore): void {
   ipcMain.handle(IPC.updateCancel, () => updater?.cancel());
 
   ipcMain.handle(IPC.updateInstall, (): boolean => {
+    // Installing exits the app at once, which a running system update must not see.
+    if (uninterruptibleRunning()) {
+      current.log.append('A system update is still finishing. Install the app update once it is done.', 'warn');
+      current.log.drain();
+      return false;
+    }
     const started = updater?.install() ?? false;
     if (!started) return false;
 
@@ -549,6 +598,11 @@ app.on('window-all-closed', () => {
   app.quit();
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  // Held while a root package transaction runs; quit-guard.ts quits again once it has exited.
+  if (!quitGuard.request()) {
+    event.preventDefault();
+    return;
+  }
   session?.dispose();
 });

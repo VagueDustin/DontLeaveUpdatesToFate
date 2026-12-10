@@ -220,6 +220,39 @@ export function powershellArgs(script: string): string[] {
 
 // ── running ───────────────────────────────────────────────────────────────────────────────────
 
+/*
+  Uninterruptible commands in flight. A root package transaction writes into pipes whose only reader is
+  this process, so the app must not exit while one runs: the quit guard in index.ts reads this. Only
+  Linux sets `uninterruptible`, so on Windows and macOS the count is always zero.
+*/
+let uninterruptibleInFlight = 0;
+let idleWaiters: Array<() => void> = [];
+
+/** True while an uninterruptible command (a root package transaction) has started and not finished. */
+export function uninterruptibleRunning(): boolean {
+  return uninterruptibleInFlight > 0;
+}
+
+/** Resolves once no uninterruptible command is running; at once when none is. */
+export function whenUninterruptibleIdle(): Promise<void> {
+  if (uninterruptibleInFlight === 0) return Promise.resolve();
+  return new Promise((resolve) => idleWaiters.push(resolve));
+}
+
+function uninterruptibleEnded(): void {
+  uninterruptibleInFlight = Math.max(0, uninterruptibleInFlight - 1);
+  if (uninterruptibleInFlight > 0) return;
+  const waiters = idleWaiters;
+  idleWaiters = [];
+  for (const wake of waiters) wake();
+}
+
+/**
+ * How long an uninterruptible command's result waits for its pipes after the command has exited. A
+ * grandchild it left behind can hold them open indefinitely; the exit code is what matters.
+ */
+const UNINTERRUPTIBLE_DRAIN_MS = 2_000;
+
 export type StreamName = 'stdout' | 'stderr';
 
 export interface RunOptions {
@@ -419,6 +452,8 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
         env,
       });
 
+  if (uninterruptible) uninterruptibleInFlight++;
+
   if (input !== undefined && child.stdin) {
     // A child that exits before reading raises EPIPE on this write; that is a normal outcome, not an
     // error worth surfacing, so it is swallowed and the exit code speaks for the run.
@@ -579,10 +614,13 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
     finishEarly = resolve;
     // After a cancel or timeout, a detached grandchild can keep the pipes open long after the command
     // itself has gone. Give the output half a second to drain, then report rather than wait on it.
+    // An uninterruptible command is never cancelled or timed out, so it gets the same treatment on
+    // every exit, with longer to drain: its exit code is the transaction's result.
     child.on('exit', (exitCode) => {
       // Nothing is left to answer: release the pipe kept open for prompts.
       if (answer) child.stdin?.destroy();
       if (cancelled || timedOut) setTimeout(() => resolve(exitCode), 500).unref();
+      else if (uninterruptible) setTimeout(() => resolve(exitCode), UNINTERRUPTIBLE_DRAIN_MS).unref();
     });
     child.on('error', (err: NodeJS.ErrnoException) => {
       spawnFailed = true;
@@ -602,6 +640,7 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
   });
 
   settled = true;
+  if (uninterruptible) uninterruptibleEnded();
   clearTimeout(timer);
   signal?.removeEventListener('abort', onAbort);
 

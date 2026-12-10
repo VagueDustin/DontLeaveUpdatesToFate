@@ -90,3 +90,43 @@ describe.skipIf(!posix)('cancel on POSIX', () => {
     await rm(dir, { recursive: true, force: true });
   }, 10_000);
 });
+
+describe.skipIf(!posix)('an uninterruptible command whose grandchild keeps the pipes open', () => {
+  it('returns its own exit code shortly after it exits, with the output that arrived', async () => {
+    // The command prints a line, leaves a background sleep holding stdout and stderr, and exits 3.
+    // `close` never fires while the sleep lives, so only the grace period after `exit` can end the wait.
+    const dir = await mkdtemp(join(tmpdir(), 'dlutf-grace-'));
+    const script = join(dir, 'leaves-a-child.sh');
+    await writeFile(script, '#!/bin/sh\nsleep 30 &\necho $!\necho done\nexit 3\n');
+    await chmod(script, 0o755);
+
+    let grandchild = 0;
+    const startedAt = Date.now();
+    const result = await runCommand({
+      file: '/bin/sh',
+      args: [script],
+      timeoutMs: 20_000,
+      uninterruptible: true,
+      onLine: (line) => {
+        if (!grandchild && /^\d+$/.test(line.trim())) grandchild = Number(line.trim());
+      },
+    });
+    const took = Date.now() - startedAt;
+
+    try {
+      expect(result).toMatchObject({ code: 3, cancelled: false, timedOut: false });
+      expect(result.lines).toContain('done');
+      expect(took).toBeGreaterThanOrEqual(1_900);
+      expect(took).toBeLessThan(6_000);
+    } finally {
+      if (grandchild) {
+        try {
+          process.kill(grandchild, 'SIGKILL');
+        } catch {
+          /* already gone */
+        }
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+});
