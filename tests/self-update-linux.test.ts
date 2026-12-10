@@ -314,6 +314,24 @@ describe.skipIf(!linux)('swap-appimage.sh', () => {
     expect(readFileSync(target, 'utf8')).toBe(image('old'));
   });
 
+  it('keeps the old file when the copy fails partway, and never moves the partial copy over it', () => {
+    const apps = join(root, 'Apps six');
+    mkdirSync(apps);
+    const target = join(apps, name);
+    writeFileSync(target, image('old'), { mode: 0o755 });
+    const log = join(root, 'swap6.log');
+
+    // Reading /proc/self/mem at offset 0 fails with EIO after cp has already created the destination,
+    // which is exactly a copy that leaves a truncated staged file behind.
+    const result = run({ SWAP_DOWNLOADED: '/proc/self/mem', SWAP_SHA256: sha(image('new')), SWAP_TARGET: target, SWAP_LOG: log });
+
+    expect(result.status).not.toBe(0);
+    expect(readFileSync(target, 'utf8')).toBe(image('old'));
+    expect(statSync(target).mode & 0o111).not.toBe(0);
+    expect(existsSync(join(apps, '.dlutf-staged.AppImage'))).toBe(false);
+    expect(readFileSync(log, 'utf8')).toMatch(/could not copy/i);
+  });
+
   it('startAppImageSwap runs a private 0700 copy of the helper, so it survives the original going away', async () => {
     const apps = join(root, "Apps five's");
     const work = join(root, 'work dir');
@@ -340,6 +358,7 @@ describe.skipIf(!linux)('swap-appimage.sh', () => {
 
     expect(started).toBe(true);
     expect(statSync(join(work, 'swap-appimage.sh')).mode & 0o777).toBe(0o700);
+    expect(statSync(work).mode & 0o777).toBe(0o700);
     for (let i = 0; i < 100 && !(existsSync(log) && /swapped/.test(readFileSync(log, 'utf8'))); i += 1) {
       await new Promise((r) => setTimeout(r, 100));
     }

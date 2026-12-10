@@ -45,26 +45,25 @@ if [ ! -f "$downloaded" ]; then
   exit 1
 fi
 
-# Copy beside the target first, so the final step is a rename on one filesystem and the old file is
-# only ever replaced by a complete one.
-rm -f "$staged"
-if cp "$downloaded" "$staged" && chmod 755 "$staged"; then
-  actual="$(sha256sum "$staged" 2>/dev/null | cut -d' ' -f1)"
-  if [ -z "$SWAP_SHA256" ] || [ "$actual" != "$SWAP_SHA256" ]; then
-    say "swap: the staged file did not match its checksum, keeping the current version"
-    rm -f "$staged"
-    relaunch
-    exit 1
-  fi
-fi
-if [ -f "$staged" ] && mv -f "$staged" "$target"; then
-  rm -f "$downloaded"
-  say "swap: swapped in the new version"
+keep_current() {
+  say "swap: $1, keeping the current version"
+  rm -f "$staged"
   relaunch
-  exit 0
-fi
+  exit 1
+}
 
-say "swap: could not replace the file, keeping the current version"
+# Copy beside the target first, so the final step is a rename on one filesystem and the old file is
+# only ever replaced by a complete one. One chain: the rename happens only if the copy, the mode change
+# and the checksum all succeeded. Any failure removes the staged file and keeps the old one.
 rm -f "$staged"
+cp "$downloaded" "$staged" || keep_current "could not copy the downloaded file beside the target"
+chmod 755 "$staged" || keep_current "could not make the staged file executable"
+[ -n "$SWAP_SHA256" ] || keep_current "no checksum was handed over"
+actual="$(sha256sum "$staged" 2>/dev/null | cut -d' ' -f1)"
+[ "$actual" = "$SWAP_SHA256" ] || keep_current "the staged file did not match its checksum"
+mv -f "$staged" "$target" || keep_current "could not replace the file"
+
+rm -f "$downloaded"
+say "swap: swapped in the new version"
 relaunch
-exit 1
+exit 0

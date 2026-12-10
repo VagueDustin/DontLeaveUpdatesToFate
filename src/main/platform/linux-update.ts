@@ -153,7 +153,7 @@ export interface AppImageSwapRequest {
  */
 export function startAppImageSwap(request: AppImageSwapRequest): boolean {
   try {
-    mkdirSync(request.workDir, { recursive: true });
+    mkdirSync(request.workDir, { recursive: true, mode: 0o700 });
     const copy = join(request.workDir, 'swap-appimage.sh');
     copyFileSync(request.helper, copy);
     chmodSync(copy, 0o700);
