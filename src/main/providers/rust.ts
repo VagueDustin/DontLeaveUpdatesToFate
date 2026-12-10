@@ -16,6 +16,8 @@ import { join } from 'node:path';
 import type { UpdateItem } from '../../shared/types.js';
 import type { CommandResult } from '../exec.js';
 import { ancestorOf, firstExisting, homeDir, safeJoin } from '../paths.js';
+import { isDistroPath, managedByWording, systemManager } from '../platform/distro.js';
+import { platform } from '../platform/index.js';
 import { parseTables } from '../table.js';
 import { buildItem, locate, probeVersion, run, runQuiet, scanFailed } from './util.js';
 import { NOT_FOUND, type ProbeResult, type Provider } from './types.js';
@@ -31,6 +33,15 @@ export function cargoHome(binary: string | null): string {
   if (declared) return declared.replace(/[\/]+$/, '');
   if (binary) return ancestorOf(binary, 2);
   return join(homeDir(), '.cargo');
+}
+
+/**
+ * On Linux, a rustup or cargo the distro installed (under /usr) is the distro's to update, so every row
+ * it reports is held back with the manager's name. Null when the binary is the user's own.
+ */
+async function distroOwner(binary: string): Promise<string | null> {
+  if (platform.id !== 'linux' || !isDistroPath(binary)) return null;
+  return managedByWording(await systemManager());
 }
 
 // ── rustup ────────────────────────────────────────────────────────────────────────────────────
@@ -100,6 +111,7 @@ export const rustupProvider: Provider = {
     const result = await run(rt, info.binary, ['check']);
     const items: UpdateItem[] = [];
     const home = rustupHome();
+    const owner = await distroOwner(info.binary);
 
     for (const row of parseRustupCheck(result.lines)) {
       // The `rustup` row is the installer updating itself, which lives in the cargo bin directory
@@ -114,7 +126,8 @@ export const rustupProvider: Provider = {
         id: row.id,
         current: row.current,
         available: row.available,
-        source: row.id === 'rustup' ? 'installer' : 'toolchain',
+        source: owner ?? (row.id === 'rustup' ? 'installer' : 'toolchain'),
+        pinned: owner !== null,
         location,
       });
       if (item) items.push(item);
@@ -189,6 +202,7 @@ export const cargoProvider: Provider = {
 
     const result = await run(rt, info.binary, ['install-update', '--list']);
     const items: UpdateItem[] = [];
+    const owner = await distroOwner(info.binary);
     // Everything `cargo install` produces is a binary in one directory, so it is resolved once.
     const bin = await firstExisting([join(cargoHome(info.binary), 'bin')]);
 
@@ -204,7 +218,8 @@ export const cargoProvider: Provider = {
           // cargo-update prefixes versions with "v".
           current: (installed ?? '').replace(/^v/, ''),
           available: latest.replace(/^v/, ''),
-          source: 'crates.io',
+          source: owner ?? 'crates.io',
+          pinned: owner !== null,
           location: bin,
         });
         if (item) items.push(item);
