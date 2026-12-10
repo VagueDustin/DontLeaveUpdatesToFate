@@ -1,11 +1,19 @@
 /**
- * mac-env.test.ts: picking up the login shell's environment when the app is launched from Finder.
+ * login-env.test.ts: picking up the login shell's environment when the app is launched from Finder.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { CommandResult } from '../src/main/exec.js';
-import { fallbackEnv, parseNulEnv, pickEnv, readLoginShellEnv } from '../src/main/platform/mac-env.js';
+import {
+  LOGIN_SHELL_TIMEOUT_MS,
+  fallbackEnv,
+  fallbackPathFor,
+  parseNulEnv,
+  pickEnv,
+  readLoginShellEnv,
+  type ShellRunner,
+} from '../src/main/platform/login-env.js';
 
 const result = (patch: Partial<CommandResult>): CommandResult => ({
   code: 0,
@@ -86,5 +94,50 @@ describe('readLoginShellEnv', () => {
     expect(
       await readLoginShellEnv('/bin/zsh', async () => result({ stdout: '__FATE_ENV_BEGIN__\0HOME=/x\0__FATE_ENV_END__\0' })),
     ).toBeNull();
+  });
+});
+
+describe('fallbackPathFor', () => {
+  it('lists the usual Linux locations, user bins first', () => {
+    expect(fallbackPathFor('linux', '/home/dev')).toEqual([
+      '/home/dev/.local/bin',
+      '/home/dev/.cargo/bin',
+      '/usr/local/bin',
+      '/usr/bin',
+      '/usr/sbin',
+      '/var/lib/flatpak/exports/bin',
+    ]);
+  });
+
+  it('keeps the macOS list Homebrew first', () => {
+    expect(fallbackPathFor('mac', '/Users/dev').slice(0, 2)).toEqual(['/opt/homebrew/bin', '/opt/homebrew/sbin']);
+  });
+
+  it('feeds fallbackEnv for Linux', () => {
+    expect(fallbackEnv('/home/dev', { PATH: '/usr/bin:/opt/x' }, 'linux').PATH).toBe(
+      '/home/dev/.local/bin:/home/dev/.cargo/bin:/usr/local/bin:/usr/bin:/usr/sbin:/var/lib/flatpak/exports/bin:/opt/x',
+    );
+  });
+});
+
+describe('readLoginShellEnv deadline', () => {
+  it('gives up within the timeout even when the runner ignores its own timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const slow: ShellRunner = () =>
+        new Promise((resolve) => setTimeout(() => resolve(result({ stdout: '__FATE_ENV_BEGIN__\0PATH=/x\0__FATE_ENV_END__\0' })), 5_000));
+      const pending = readLoginShellEnv('/bin/bash', slow);
+      await vi.advanceTimersByTimeAsync(LOGIN_SHELL_TIMEOUT_MS);
+      expect(await pending).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still parses output with a banner ahead of the first NUL entry', async () => {
+    const env = await readLoginShellEnv('/bin/bash', async () =>
+      result({ stdout: 'Last login: today\nWelcome\n__FATE_ENV_BEGIN__\0PATH=/home/dev/.cargo/bin:/usr/bin\0__FATE_ENV_END__\0' }),
+    );
+    expect(env?.PATH).toBe('/home/dev/.cargo/bin:/usr/bin');
   });
 });

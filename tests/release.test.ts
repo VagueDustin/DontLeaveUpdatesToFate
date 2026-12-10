@@ -225,6 +225,31 @@ describe('describe', () => {
   });
 });
 
+describe('assetFor and describe on Linux', () => {
+  const linuxAssets: Asset[] = [
+    'DontLeaveUpdatesToFate-1.9.0-x86_64.AppImage',
+    'DontLeaveUpdatesToFate-1.9.0-x86_64.rpm',
+    'DontLeaveUpdatesToFate-1.9.0-x86_64.pacman',
+    'DontLeaveUpdatesToFate-1.9.0-setup.exe',
+  ].map((name) => ({ name, size: 7, url: 'https://github.com/x' }));
+
+  it('gives each Linux channel its own package, and a dev run none', () => {
+    expect(assetFor(linuxAssets, 'appimage', 'linux')!.name).toBe('DontLeaveUpdatesToFate-1.9.0-x86_64.AppImage');
+    expect(assetFor(linuxAssets, 'rpm', 'linux')!.name).toBe('DontLeaveUpdatesToFate-1.9.0-x86_64.rpm');
+    expect(assetFor(linuxAssets, 'pacman', 'linux')!.name).toBe('DontLeaveUpdatesToFate-1.9.0-x86_64.pacman');
+    expect(assetFor(linuxAssets, 'dev', 'linux')).toBeNull();
+  });
+
+  it('never hands a Linux build the Windows installer', () => {
+    expect(assetFor(linuxAssets.slice(3), 'rpm', 'linux')).toBeNull();
+  });
+
+  it('describes the asset for the asking channel', () => {
+    const release = { version: '1.9.0', name: 'x', notesUrl: 'https://github.com/x', publishedAt: null, assets: linuxAssets };
+    expect(describeRelease(release, 'rpm', 'linux').assetName).toBe('DontLeaveUpdatesToFate-1.9.0-x86_64.rpm');
+  });
+});
+
 describe('what the download directory cleanup is allowed to delete', () => {
   const { OURS } = pruneTest;
 

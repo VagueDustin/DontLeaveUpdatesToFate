@@ -12,6 +12,7 @@
 
 import { join } from 'node:path';
 import { psQuote, startHandover } from './handover.js';
+import { installCommandFor, type AppImageSwapRequest } from './platform/linux-update.js';
 import type { MacSwapRequest } from './platform/mac-update.js';
 import type { UpdateChannel, UpdateState } from '../shared/types.js';
 import {
@@ -29,6 +30,8 @@ import {
 import type { LogLevel } from '../shared/types.js';
 
 export interface SelfUpdaterDeps {
+  /** Which OS's asset to fetch. Defaults to this one; tests set it to exercise another OS's path. */
+  platform?: NodeJS.Platform;
   currentVersion: string;
   channel: UpdateChannel;
   /**
@@ -61,6 +64,12 @@ export interface SelfUpdaterDeps {
    * `swap` (startMacSwap in production). `blocked` says why this copy cannot replace itself.
    */
   mac?: { helper: string; blocked: string | null; swap: (request: MacSwapRequest) => boolean };
+  /**
+   * Linux only. An AppImage (`targetExe` is the .AppImage file) is handed to `helper` through `swap`
+   * (startAppImageSwap in production); `blocked` says why it cannot replace itself. An rpm or Arch copy
+   * never installs: it shows the command instead.
+   */
+  linux?: { helper: string; blocked: string | null; swap: (request: AppImageSwapRequest) => boolean };
 }
 
 /** How often the download progress is pushed to the renderer. One frame at 20fps. */
@@ -71,6 +80,8 @@ export class SelfUpdater {
   private release: Release | null = null;
   private abort: AbortController | null = null;
   private lastPush = 0;
+  /** The SHA-256 the current download was verified against (Linux AppImage swap re-checks it). */
+  private digest: string | null = null;
 
   constructor(private readonly deps: SelfUpdaterDeps) {
     this.state = {
@@ -84,7 +95,8 @@ export class SelfUpdater {
       verified: false,
       checkedAt: null,
       error: null,
-      blocked: deps.mac?.blocked ?? null,
+      blocked: deps.mac?.blocked ?? deps.linux?.blocked ?? null,
+      installCommand: null,
     };
   }
 
@@ -180,7 +192,7 @@ export class SelfUpdater {
     if (this.state.stage === 'downloading') return this.state;
     if (!this.release) return this.state;
 
-    const asset = assetFor(this.release.assets, this.deps.channel);
+    const asset = assetFor(this.release.assets, this.deps.channel, this.deps.platform ?? process.platform);
     if (!asset) {
       this.patch({ stage: 'error', error: 'That release has no build for this kind of install.' });
       return this.state;
@@ -188,16 +200,45 @@ export class SelfUpdater {
 
     const abort = new AbortController();
     this.abort = abort;
-    this.patch({ stage: 'downloading', received: 0, total: asset.size, error: null, downloaded: null });
+    this.patch({
+      stage: 'downloading',
+      received: 0,
+      total: asset.size,
+      error: null,
+      downloaded: null,
+      installCommand: null,
+    });
     this.deps.log(`Downloading ${asset.name} (${megabytes(asset.size)}).`, 'system');
 
     try {
+      // A checksums file that could not be fetched is not the same as none published: on Linux the
+      // first means "try again", the second "get it by hand". Elsewhere both just mean "size only".
+      let digestUnreachable = false;
       const digest = await fetchDigest(
         this.release,
         asset,
         this.deps.currentVersion,
         abort.signal,
-      ).catch(() => null);
+      ).catch(() => {
+        digestUnreachable = !abort.signal.aborted;
+        return null;
+      });
+
+      /*
+        Linux never installs, or tells anyone to install, a file nothing vouches for. The AppImage swap
+        replaces the running program, and an rpm or Arch package is the one place the user is told to
+        run a command as root on the file. No published checksum, no update; the release page is the
+        way to get it by hand.
+      */
+      if (!digest && isLinuxChannel(this.deps.channel)) {
+        const notes = this.state.release?.notesUrl ?? '';
+        const message = digestUnreachable
+          ? `The checksum for ${asset.name} could not be fetched, so it was not downloaded or installed. Check the connection and try again.`
+          : `That release published no checksum for ${asset.name}, so it was not downloaded or installed. Get it by hand from ${notes}`;
+        this.deps.log(message, 'error');
+        this.patch({ stage: 'error', error: message, received: 0, total: 0 });
+        return this.state;
+      }
 
       if (!digest) {
         this.deps.log(
@@ -222,10 +263,16 @@ export class SelfUpdater {
         digest ? 'success' : 'warn',
       );
 
+      this.digest = digest;
       this.patch({
         stage: 'ready',
         downloaded: result.path,
         verified: digest !== null,
+        // An rpm or Arch package is installed by the system's package manager, as root, by the user.
+        installCommand:
+          this.deps.channel === 'rpm' || this.deps.channel === 'pacman'
+            ? installCommandFor(this.deps.channel, result.path)
+            : null,
         received: asset.size,
         total: asset.size,
       });
@@ -264,7 +311,32 @@ export class SelfUpdater {
     if (this.state.stage !== 'ready' || !this.state.downloaded) return false;
     if (this.deps.channel === 'dev' || !this.deps.targetExe) return false;
 
+    // An rpm or Arch copy is installed by its package manager, never by this app: the state carries
+    // the command and the user runs it.
+    if (this.deps.channel === 'rpm' || this.deps.channel === 'pacman') return false;
+
     const logPath = join(this.deps.workDir, 'handover.log');
+
+    const linux = this.deps.linux;
+    if (linux && this.deps.channel === 'appimage') {
+      if (linux.blocked || !this.digest) return false;
+      const started = linux.swap({
+        helper: linux.helper,
+        downloaded: this.state.downloaded,
+        sha256: this.digest,
+        workDir: this.deps.workDir,
+        target: this.deps.targetExe,
+        log: logPath,
+        pid: process.pid,
+      });
+      this.deps.log(
+        started
+          ? 'Closing, then replacing this AppImage with the new version.'
+          : 'Could not start the update helper; the update was not installed.',
+        started ? 'system' : 'error',
+      );
+      return started;
+    }
 
     const mac = this.deps.mac;
     if (mac) {
@@ -325,6 +397,10 @@ export class SelfUpdater {
     this.state = { ...this.state, ...patch };
     this.deps.onState(this.state);
   }
+}
+
+function isLinuxChannel(channel: UpdateChannel): boolean {
+  return channel === 'appimage' || channel === 'rpm' || channel === 'pacman';
 }
 
 function megabytes(bytes: number): string {

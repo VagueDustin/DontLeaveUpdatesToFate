@@ -13,10 +13,12 @@
 
 import { readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, normalize, sep } from 'node:path';
+import { dirname, join, normalize, sep } from 'node:path';
 import type { ProviderEnvironment, UpdateItem } from '../../shared/types.js';
 import type { CommandResult } from '../exec.js';
 import { runCommand, type CommandResult as Result } from '../exec.js';
+import { isDistroPath, managedByWording, systemManager, type SystemManager } from '../platform/distro.js';
+import { platform } from '../platform/index.js';
 import { pathExists, pathFor } from '../paths.js';
 import { parseLooseJson } from '../text.js';
 import { buildItem, locate, probeVersion, run, scanFailed } from './util.js';
@@ -328,6 +330,75 @@ export function macEnvironmentLabel(candidate: { tag: string; path: string; real
   return version === 'default' ? `Python (${where})` : `Python ${version} · ${where}`;
 }
 
+// ── Linux ownership ────────────────────────────────────────────────────────────────────────────
+
+/** Every Python on Linux: `python3` and `python3.N` on PATH, and uv-managed installs. */
+export function linuxInterpreterCandidates(
+  pathDirs: string[],
+  uvPythonDir: string | null,
+): Promise<Array<{ tag: string; path: string; real: string }>> {
+  return macInterpreterCandidates(pathDirs, null, uvPythonDir);
+}
+
+/** What pip says to a user-site row on a Python that carries PEP 668's marker. */
+export const PEP_668_REASON = "pip is blocked on this system's Python (PEP 668).";
+
+/**
+ * Who owns an interpreter, when it is not the user. A Python under /usr belongs to the distro whether
+ * or not it carries the marker (Fedora's does not); elsewhere the marker decides, as on macOS.
+ */
+export function linuxManagedBy(
+  interpreter: string,
+  hasMarker: boolean,
+  manager: SystemManager | null,
+  uvPythonDir: string | null = null,
+): string | null {
+  if (isDistroPath(interpreter)) return managedByWording(manager);
+  if (!hasMarker) return null;
+  if (uvPythonDir && interpreter.startsWith(`${uvPythonDir}/`)) return 'Managed by uv';
+  return 'Managed by another tool';
+}
+
+/**
+ * Why a package in a distro Python must stay where it is, or null when pip may upgrade it.
+ *
+ * The user site (`~/.local`) is the user's: pip upgrades there with `--user`, unless the Python carries
+ * the PEP 668 marker, which refuses `--user` too and which the app never overrides. Everything else in
+ * the Python is the distro's.
+ */
+export function linuxPipHold(input: {
+  interpreter: string;
+  hasMarker: boolean;
+  manager: SystemManager | null;
+  location: string | null;
+  userSite: string | null;
+}): string | null {
+  if (!isDistroPath(input.interpreter)) return null;
+  if (!isInUserSite(input.location, input.userSite)) return linuxManagedBy(input.interpreter, input.hasMarker, input.manager);
+  return input.hasMarker ? PEP_668_REASON : null;
+}
+
+/**
+ * The distro path of a Linux interpreter, or null when it is not the distro's. Its PATH entry is not
+ * enough: /usr/local/bin/python3 can be a link to /usr/bin/python3.13, which is still the distro's
+ * Python. So the real path is checked as well, and whichever is under /usr is returned.
+ *
+ * A virtual environment's `bin/python` is also a link to the distro's Python, but its packages are the
+ * environment's own. PEP 405 puts `pyvenv.cfg` beside the interpreter or one folder up, so a link with
+ * that file next to it is the user's, not the distro's.
+ */
+async function distroInterpreter(path: string, real?: string): Promise<string | null> {
+  if (isDistroPath(path)) return path;
+  if (await isVirtualEnvInterpreter(path)) return null;
+  const resolved = real ?? (await realpath(path).catch(() => path));
+  return isDistroPath(resolved) ? resolved : null;
+}
+
+async function isVirtualEnvInterpreter(path: string): Promise<boolean> {
+  const bin = dirname(path);
+  return (await pathExists(join(bin, 'pyvenv.cfg'))) || (await pathExists(join(dirname(bin), 'pyvenv.cfg')));
+}
+
 function windowsEnvironmentLabel(candidate: { tag: string; path: string }): string {
   return candidate.tag === 'default'
     ? 'Python (default)'
@@ -358,11 +429,15 @@ async function hasExternallyManagedMarker(python: string, timeoutMs: number): Pr
  */
 export function pipUpgradeArgs(id: string, location: string | null, userSite: string | null): string[] {
   if (!location || !userSite) return ['-m', 'pip', 'install', '--upgrade', id];
-  // The flavour of the path decides the rules, not the OS running this: see pathFor.
+  return ['-m', 'pip', 'install', '--upgrade', ...(isInUserSite(location, userSite) ? ['--user'] : []), id];
+}
+
+/** Is this package folder inside the per-user site? The flavour of the path decides the rules, see pathFor. */
+export function isInUserSite(location: string | null, userSite: string | null): boolean {
+  if (!location || !userSite) return false;
   const path = pathFor(userSite);
   const fold = (p: string): string => path.normalize(p).toLowerCase().replace(/[\\/]+$/, '');
-  const inUserSite = fold(location) === fold(userSite) || fold(location).startsWith(fold(userSite) + path.sep);
-  return ['-m', 'pip', 'install', '--upgrade', ...(inUserSite ? ['--user'] : []), id];
+  return fold(location) === fold(userSite) || fold(location).startsWith(fold(userSite) + path.sep);
 }
 
 /** Where this interpreter keeps per-user packages, or null when it will not say. */
@@ -401,7 +476,8 @@ export const pipProvider: Provider = {
     let brewPrefix: string | null = null;
     let uvPythonDir: string | null = null;
 
-    if (process.platform === 'darwin') {
+    const os = platform.id;
+    if (os === 'mac') {
       const brew = await locate('brew');
       brewPrefix = brew ? brew.replace(/\/bin\/brew$/, '') : null;
       uvPythonDir = process.env.UV_PYTHON_INSTALL_DIR?.trim() || join(homedir(), '.local', 'share', 'uv', 'python');
@@ -410,10 +486,14 @@ export const pipProvider: Provider = {
       candidates.push(
         ...(await macInterpreterCandidates(pathDirs, brewPrefix, uvPythonDir)).filter((c) => !skipAppleStub(c.path, tools)),
       );
+    } else if (os === 'linux') {
+      uvPythonDir = process.env.UV_PYTHON_INSTALL_DIR?.trim() || join(homedir(), '.local', 'share', 'uv', 'python');
+      const pathDirs = (process.env.PATH ?? '').split(':').filter(Boolean);
+      candidates.push(...(await linuxInterpreterCandidates(pathDirs, uvPythonDir)));
     }
 
     // Windows: ask the Python launcher, which knows about every registered install.
-    const launcher = process.platform === 'win32' ? await locate('py') : null;
+    const launcher = os === 'windows' ? await locate('py') : null;
     if (launcher) {
       const listed = await runCommand({ file: launcher, args: ['-0p'], timeoutMs });
       candidates.push(...parseLauncherList(listed.lines));
@@ -456,15 +536,21 @@ export const pipProvider: Provider = {
       if (seenPaths.has(canonical)) continue;
       seenPaths.add(canonical);
 
+      /*
+        A distro Python on Linux is not held whole: its user site is the user's. That is decided per
+        package at scan time, so only an owner other than the distro is recorded here.
+      */
       const owner =
-        process.platform === 'darwin'
+        os === 'mac'
           ? managedBy(candidate.path, await hasExternallyManagedMarker(candidate.path, timeoutMs), brewPrefix, uvPythonDir)
-          : null;
+          : os === 'linux' && !(await distroInterpreter(candidate.path, candidate.real))
+            ? linuxManagedBy(candidate.path, await hasExternallyManagedMarker(candidate.path, timeoutMs), null, uvPythonDir)
+            : null;
 
       environments.push({
         id: candidate.tag,
         managedBy: owner,
-        label: process.platform === 'darwin' ? macEnvironmentLabel(candidate) : windowsEnvironmentLabel(candidate),
+        label: os === 'windows' ? windowsEnvironmentLabel(candidate) : macEnvironmentLabel(candidate),
         path: candidate.path,
       });
     }
@@ -511,6 +597,26 @@ export const pipProvider: Provider = {
       environments.map((env) => [env.id, readLocations(env.path, rt.timeoutMs, rt.signal)]),
     );
 
+    /*
+      On Linux a Python under /usr is the distro's: what it ships is held back, and what lives in the
+      user site is offered (or held, where PEP 668 refuses even that). What decides it is learned once
+      per such interpreter.
+    */
+    const distroFacts = new Map<string, { interpreter: string; hasMarker: boolean; userSite: string | null }>();
+    const manager = platform.id === 'linux' ? await systemManager() : null;
+    if (platform.id === 'linux') {
+      for (const env of environments) {
+        if (env.managedBy) continue;
+        const interpreter = await distroInterpreter(env.path);
+        if (!interpreter) continue;
+        distroFacts.set(env.id, {
+          interpreter,
+          hasMarker: await hasExternallyManagedMarker(env.path, rt.timeoutMs),
+          userSite: await userSiteOf(env.path, rt.signal),
+        });
+      }
+    }
+
     // Sequential on purpose: several pip processes hitting PyPI at once is slower in practice than
     // running them one after another, and it makes the terminal readout interleave unreadably.
     for (const env of environments) {
@@ -547,15 +653,22 @@ export const pipProvider: Provider = {
         for (const entry of parsed) {
           if (!entry?.name || !entry.latest_version) continue;
           const reason = held.get(distributionKey(entry.name));
+          const location = locations.get(distributionKey(entry.name)) ?? null;
+          const facts = distroFacts.get(env.id);
+          const distroHold = facts
+            ? linuxPipHold({ manager, location, ...facts })
+            : null;
+          // "Managed by dnf" stands alone, as on macOS; a reason is prefixed with its Python.
+          const distroSource = distroHold?.startsWith('Managed by') ? distroHold : `${env.label} · ${distroHold}`;
           const item = buildItem({
             provider: 'pip',
             environment: env.id,
             id: entry.name,
             current: entry.version ?? '',
             available: entry.latest_version,
-            source: env.managedBy ?? (reason ? `${env.label} · ${reason}` : env.label),
-            pinned: Boolean(env.managedBy) || reason !== undefined,
-            location: locations.get(distributionKey(entry.name)) ?? null,
+            source: env.managedBy ?? (distroHold ? distroSource : reason ? `${env.label} · ${reason}` : env.label),
+            pinned: Boolean(env.managedBy) || distroHold !== null || reason !== undefined,
+            location,
           });
           if (item) {
             items.push(item);
@@ -600,6 +713,18 @@ export const pipProvider: Provider = {
 
     const python = env?.path ?? info.binary!;
     const userSite = item.location ? await userSiteOf(python, rt.signal) : null;
+    const distro = platform.id === 'linux' ? await distroInterpreter(python) : null;
+    if (distro) {
+      // The scan holds these rows; this is the same rule again for a row that reaches here anyway.
+      const hold = linuxPipHold({
+        interpreter: distro,
+        hasMarker: await hasExternallyManagedMarker(python, rt.timeoutMs),
+        manager: await systemManager(),
+        location: item.location,
+        userSite,
+      });
+      if (hold) throw new Error(`${hold.replace(/\.$/, '')}, so ${item.id} was not upgraded with pip. Update it with the system's package manager instead.`);
+    }
     return run(rt, python, pipUpgradeArgs(item.id, item.location, userSite));
   },
 };

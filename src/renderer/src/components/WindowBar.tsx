@@ -153,7 +153,7 @@ export function WindowBar({ wb }: { wb: Workbench }): JSX.Element {
         <Icon name="settings" size={15} />
       </button>
 
-      {os === 'windows' && (
+      {os !== 'mac' && (
         <div className="bar__win">
           <button type="button" onClick={() => void window.fate.window.minimize()} aria-label="Minimise" title="Minimise">
             <Icon name="minimise" size={14} />

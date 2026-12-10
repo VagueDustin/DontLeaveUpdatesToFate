@@ -33,6 +33,25 @@ export interface RunOptions {
   extraEnv?: NodeJS.ProcessEnv;
   /** Exit codes that are not failures, e.g. `npm outdated` exits 1 when it finds something. */
   okCodes?: number[];
+  /**
+   * Never signal this command, by Cancel or by the timeout: a root package transaction (dnf, pacman)
+   * must run to its end. The log says why the app is still waiting; see `runCommand`.
+   */
+  uninterruptible?: boolean;
+  /** Hold a quit of the app until this command exits, while Cancel still stops it; see exec.ts. */
+  holdsQuit?: boolean;
+  /** Called once per cancel or timeout that an uninterruptible command outlived, after the log line. */
+  onOverrun?: (reason: 'cancel' | 'timeout') => void;
+  /** Answer the command's prompts one by one; see `RunOptions.answer` in exec.ts. */
+  answer?: (tail: string, recent: string[]) => string | null;
+}
+
+/** What the log says when Cancel arrives during a transaction that is never interrupted. */
+export const FINISHING_TRANSACTION = 'Finishing the transaction, then stopping.';
+
+/** What the log says when an uninterruptible transaction outlives the per-command timeout. */
+export function transactionStillRunning(timeoutMs: number): string {
+  return `Still running after ${Math.round(timeoutMs / 1000)}s. A package transaction is never stopped midway, so this waits for it to finish.`;
 }
 
 /** The line to report for a run whose output was not echoed, or null when it did not fail. */
@@ -48,7 +67,17 @@ export async function run(
   args: string[],
   options: RunOptions = {},
 ): Promise<CommandResult> {
-  const { quiet = false, echoOutput = true, timeoutMs = rt.timeoutMs, extraEnv, okCodes } = options;
+  const {
+    quiet = false,
+    echoOutput = true,
+    timeoutMs = rt.timeoutMs,
+    extraEnv,
+    okCodes,
+    uninterruptible,
+    holdsQuit,
+    onOverrun,
+    answer,
+  } = options;
 
   // Echo the command before running it, so an exported log reads as a transcript someone could
   // replay by hand rather than a wall of context-free output.
@@ -63,6 +92,15 @@ export async function run(
     signal: rt.signal,
     extraEnv,
     onLine: streamLines ? (line, stream) => rt.emitStream(line, stream) : undefined,
+    answer,
+    uninterruptible,
+    holdsQuit,
+    onOverrun: uninterruptible
+      ? (reason) => {
+          rt.emit(reason === 'cancel' ? FINISHING_TRANSACTION : transactionStillRunning(timeoutMs), 'warn');
+          onOverrun?.(reason);
+        }
+      : undefined,
   });
 
   if (!quiet) {
@@ -125,8 +163,15 @@ export interface BuildItemInput {
   location?: string | null;
   /** The key of another manager's row for this same install; see `UpdateItem.ownerKey`. */
   ownerKey?: string;
+  /** Left out of Update all but selectable by hand; see `UpdateItem.deliberate`. */
+  deliberate?: boolean;
   /** softwareupdate only: its labels contain spaces and must be passed back verbatim. */
   allowSpaces?: boolean;
+  /**
+   * The manager compared the versions itself, by rules the generic comparison does not know (rpm's
+   * `~` sorts before a release), so a row it lists is not second-guessed as "not newer".
+   */
+  trustNewer?: boolean;
 }
 
 /**
@@ -134,7 +179,8 @@ export interface BuildItemInput {
  *
  * Three rejections happen here, in one place, so no adapter can forget one:
  *  - an id that would be unsafe to hand back to a CLI,
- *  - a row whose "available" version is not actually newer than what is installed,
+ *  - a row whose "available" version is not actually newer than what is installed (unless the
+ *    manager vouches for it, `trustNewer`),
  *  - a row with no usable version on either side.
  */
 export function buildItem(input: BuildItemInput): UpdateItem | null {
@@ -147,7 +193,7 @@ export function buildItem(input: BuildItemInput): UpdateItem | null {
   if (available.length === 0) return null;
 
   const uncertain = current.length === 0 || /^unknown$/i.test(current) || current.startsWith('<');
-  if (!uncertain && !isRealUpgrade(current, available)) return null;
+  if (!uncertain && !input.trustNewer && !isRealUpgrade(current, available)) return null;
 
   const environment = input.environment ?? null;
 
@@ -165,6 +211,7 @@ export function buildItem(input: BuildItemInput): UpdateItem | null {
     local: hasLocalVersion(current) && !hasLocalVersion(available),
     location: input.location?.trim() || null,
     ...(input.ownerKey ? { ownerKey: input.ownerKey } : {}),
+    ...(input.deliberate ? { deliberate: true } : {}),
   };
 }
 

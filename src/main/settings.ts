@@ -15,6 +15,7 @@ import {
   PROVIDER_IDS,
   type AppSettings,
   type ProviderId,
+  type SigningKeyPolicy,
   type SkipRule,
 } from '../shared/types.js';
 
@@ -48,6 +49,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   verifyShortcuts: true,
   includeSelfUpdatingApps: false,
   checkForUpdates: true,
+  signingKeys: 'refuse',
 };
 
 const VALID_PROVIDERS = new Set<string>(PROVIDER_IDS);
@@ -59,6 +61,10 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
 
 function asBool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
+}
+
+function asSigningKeys(value: unknown): SigningKeyPolicy {
+  return value === 'accept' ? 'accept' : 'refuse';
 }
 
 /**
@@ -137,6 +143,9 @@ export function normaliseSettings(raw: unknown): AppSettings {
     verifyShortcuts: asBool(input.verifyShortcuts, DEFAULT_SETTINGS.verifyShortcuts),
     includeSelfUpdatingApps: asBool(input.includeSelfUpdatingApps, DEFAULT_SETTINGS.includeSelfUpdatingApps),
     checkForUpdates: asBool(input.checkForUpdates, DEFAULT_SETTINGS.checkForUpdates),
+    // Only an explicit 'accept' loosens it: anything else, including a value this version does not
+    // know, keeps the strict default.
+    signingKeys: asSigningKeys(input.signingKeys),
   };
 }
 

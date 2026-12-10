@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { runCommand } from '../src/main/exec.js';
-import { readLoginShellEnv } from '../src/main/platform/mac-env.js';
+import { readLoginShellEnv } from '../src/main/platform/login-env.js';
 import { skipAppleStub } from '../src/main/providers/pip.js';
 import { isMajorUpgrade } from '../src/main/providers/softwareupdate.js';
 

@@ -1,0 +1,1 @@
+paru v2.2.1 +git - libalpm v16.0.1

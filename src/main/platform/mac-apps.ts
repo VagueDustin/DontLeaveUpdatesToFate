@@ -12,6 +12,7 @@ import { constants as FS } from 'node:fs';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import type { PlatformId } from './types.js';
 import type { ShortcutCensus, ShortcutRecord } from '../shortcuts.js';
 
 /** The CFBundleExecutable value from an XML plist, or null. */
@@ -93,7 +94,7 @@ export async function takeAppCensusIn(dirs: string[]): Promise<ShortcutCensus> {
 }
 
 /** The run log's census messages, which talk about shortcuts on Windows and apps on a Mac. */
-export function censusWords(platform: 'windows' | 'mac') {
+export function censusWords(platform: PlatformId) {
   if (platform === 'mac') {
     return {
       before: 'Recording which apps can launch before the run.',
@@ -101,6 +102,15 @@ export function censusWords(platform: 'windows' | 'mac') {
       unreadable: 'Could not read the Applications folder; skipping that check.',
       read: (n: number, seconds: string) => `${n} app(s) checked in ${seconds}s.`,
       broken: (n: number) => `${n} app(s) stopped launching during this run, an update moved or removed what they need.`,
+    };
+  }
+  if (platform === 'linux') {
+    return {
+      before: 'Recording which launchers resolve before the run.',
+      after: 'Checking those launchers still resolve.',
+      unreadable: 'Could not read the launcher list; skipping that check.',
+      read: (n: number, seconds: string) => `${n} launcher(s) read in ${seconds}s.`,
+      broken: (n: number) => `${n} launcher(s) stopped working during this run, an upgrade moved or removed what they run.`,
     };
   }
   return {

@@ -20,6 +20,11 @@ export const PROVIDER_IDS = [
   'brew-cask',
   'mas',
   'softwareupdate',
+  'dnf',
+  'pacman',
+  'aur',
+  'flatpak',
+  'fwupd',
   'uv-tool',
   'uv-python',
   'npm',
@@ -128,6 +133,28 @@ export interface UpdateItem {
    * that other row is really on offer; see `holdDuplicates` in session.ts.
    */
   ownerKey?: string;
+  /**
+   * True for an update that must be chosen deliberately: left out of Update all, yet selectable by
+   * hand. Like `local`, but set by the adapter (an AUR package, firmware) rather than read off the
+   * version string.
+   */
+  deliberate?: boolean;
+  /**
+   * The packages behind a row that stands for many: pacman's "Full system upgrade", whose versions read
+   * "Installed" and "N packages". Shown as a list in the detail pane.
+   */
+  contents?: { name: string; current: string; available: string }[];
+  /**
+   * For a row whose `availableVersion` is not a version ("46 packages"): what a "skip this version" rule
+   * records instead, a digest of exactly what would be installed. A skip then hides only that same set
+   * of packages, never a later, different one that happens to be the same size.
+   */
+  skipToken?: string;
+  /**
+   * For a row whose `currentVersion` is not a version ("Installed"): a digest of what is installed now.
+   * The post-run check compares it in place of `currentVersion`.
+   */
+  stateToken?: string;
 }
 
 export type ScanPhase = 'idle' | 'scanning' | 'done' | 'cancelled' | 'error';
@@ -257,7 +284,15 @@ export interface AppSettings {
   verifyShortcuts: boolean;
   /** macOS: also offer Homebrew apps that update themselves (`brew outdated --greedy`). */
   includeSelfUpdatingApps: boolean;
+  /**
+   * Linux: what to do when an update needs a repository signing key the system has not accepted.
+   * `refuse` (the default) never accepts one and names the key instead; `accept` accepts keys offered
+   * by repositories already configured, and logs each at warning level. A scan never imports a key.
+   */
+  signingKeys: SigningKeyPolicy;
 }
+
+export type SigningKeyPolicy = 'refuse' | 'accept';
 
 /**
  * Which artifact this copy of the app is, and therefore which one it should update to.
@@ -272,7 +307,16 @@ export interface AppSettings {
  * nothing in this app can replace it; Windows owns that. Every update affordance is withdrawn on
  * that channel and the UI says so rather than offering a button that cannot work.
  */
-export type UpdateChannel = 'installed' | 'portable' | 'dev' | 'store';
+export type UpdateChannel =
+  | 'installed'
+  | 'portable'
+  | 'dev'
+  | 'store'
+  // Linux: an AppImage replaces itself; an rpm or Arch package is owned by the system's package
+  // manager, so this app downloads it and shows the command that installs it.
+  | 'appimage'
+  | 'rpm'
+  | 'pacman';
 
 export type UpdateStage =
   | 'idle'
@@ -312,13 +356,15 @@ export interface UpdateState {
   /** When the last check completed, epoch ms. Null if none has. */
   checkedAt: number | null;
   error: string | null;
-  /** macOS: why this copy cannot update itself (run from the dmg, or a folder it cannot write). */
+  /** macOS and Linux: why this copy cannot update itself (run from the dmg, or a folder it cannot write). */
   blocked: string | null;
+  /** Linux rpm and Arch copies: the command that installs the verified download. Null otherwise. */
+  installCommand: string | null;
 }
 
 export interface ElevationState {
-  /** `relaunch`: Windows UAC restart. `askpass`: macOS asks per command, so there is nothing to restart. */
-  model: 'relaunch' | 'askpass';
+  /** `relaunch`: Windows UAC restart. `askpass`: macOS asks per command, so there is nothing to restart. `polkit`: Linux, same. */
+  model: 'relaunch' | 'askpass' | 'polkit';
   isElevated: boolean;
   /** True when at least one available provider generally needs admin. */
   recommended: boolean;
@@ -333,7 +379,7 @@ export interface AppInfo {
   publisher: string;
   footer: string;
   /** Which window chrome and shortcut labels to use. */
-  platform: 'windows' | 'mac';
+  platform: 'windows' | 'mac' | 'linux';
   /** True when running from the single-file portable build. */
   portable: boolean;
   isPackaged: boolean;
@@ -380,12 +426,19 @@ export function skipKeyFor(item: Pick<UpdateItem, 'provider' | 'id'>): string {
   return `${item.provider}:${item.id}`;
 }
 
+/**
+ * What a "skip this version" rule records for an item: its available version, or, for a row that stands
+ * for a set of packages, the digest of that exact set (`skipToken`).
+ */
+export function skipVersionOf(item: Pick<UpdateItem, 'availableVersion' | 'skipToken'>): string {
+  return item.skipToken ?? item.availableVersion;
+}
+
 /** Is this item covered by a skip rule? */
 export function isSkipped(item: UpdateItem, rules: readonly SkipRule[]): boolean {
   const key = skipKeyFor(item);
-  return rules.some(
-    (rule) => rule.key === key && (rule.version === null || rule.version === item.availableVersion),
-  );
+  const version = skipVersionOf(item);
+  return rules.some((rule) => rule.key === key && (rule.version === null || rule.version === version));
 }
 
 /**

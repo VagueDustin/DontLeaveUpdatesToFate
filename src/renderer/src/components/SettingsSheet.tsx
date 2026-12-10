@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, type JSX } from 'react';
 import { LICENCE, LICENCE_URL, SOURCE_URL } from '@shared/brand';
-import type { ProviderInfo, UpdateChannel } from '@shared/types';
+import type { ProviderInfo, SigningKeyPolicy, UpdateChannel } from '@shared/types';
 import { Icon } from './Icon.js';
 import { useNumberField } from '../hooks/useNumberField.js';
 import { useSpecular } from '../hooks/useSpecular.js';
@@ -60,6 +60,12 @@ function providerHint(info: ProviderInfo): string {
   return info.blurb;
 }
 
+/** The Linux signing-key policy, strict first because it is the default. */
+const SIGNING_KEY_CHOICES: { value: SigningKeyPolicy; label: string }[] = [
+  { value: 'refuse', label: 'Stop and tell me' },
+  { value: 'accept', label: 'Accept and log' },
+];
+
 /** What this build can do about an update, in one clause. */
 function describeChannel(channel: UpdateChannel): string {
   if (channel === 'installed') return 'Updates run the installer over this copy.';
@@ -73,6 +79,7 @@ export function SettingsSheet({ leaving = false }: { leaving?: boolean }): JSX.E
   const providers = useStore(providersStore);
   const info = useStore(appInfoStore);
   const os = uiPlatform(info);
+  const verifyName = os === 'mac' ? 'Check apps after a run' : os === 'linux' ? 'Check app launchers after a run' : 'Check shortcuts after a run';
   const update = useStore(updateStore);
   const glass = useSpecular<HTMLDivElement>();
   const trapRef = useRef<HTMLDivElement | null>(null);
@@ -198,11 +205,13 @@ export function SettingsSheet({ leaving = false }: { leaving?: boolean }): JSX.E
           </Field>
 
           <Field
-            name={os === 'mac' ? 'Check apps after a run' : 'Check shortcuts after a run'}
+            name={verifyName}
             hint={
               os === 'mac'
                 ? 'Checks every app in Applications before and after, and names any the run left unable to launch. Only runs when the update includes an app.'
-                : 'Compares Start Menu and Desktop shortcuts before and after, and names any the run left pointing at nothing. Only runs when the update includes a desktop installer.'
+                : os === 'linux'
+                  ? 'Compares the app launchers on this machine before and after, and names any the run left pointing at nothing. Only runs when the update includes a desktop app.'
+                  : 'Compares Start Menu and Desktop shortcuts before and after, and names any the run left pointing at nothing. Only runs when the update includes a desktop installer.'
             }
           >
             <input
@@ -210,7 +219,7 @@ export function SettingsSheet({ leaving = false }: { leaving?: boolean }): JSX.E
               className="toggle"
               checked={settings.verifyShortcuts}
               onChange={(event) => void patchSettings({ verifyShortcuts: event.target.checked })}
-              aria-label={os === 'mac' ? 'Check apps after a run' : 'Check shortcuts after a run'}
+              aria-label={verifyName}
             />
           </Field>
 
@@ -226,6 +235,28 @@ export function SettingsSheet({ leaving = false }: { leaving?: boolean }): JSX.E
                 onChange={(event) => void patchSettings({ includeSelfUpdatingApps: event.target.checked })}
                 aria-label="Include apps that update themselves"
               />
+            </Field>
+          )}
+
+          {os === 'linux' && (
+            <Field
+              name="New signing keys"
+              hint="A signing key proves who published a package. Accepting one means trusting that publisher from now on."
+            >
+              <div className="vd-segmented" role="radiogroup" aria-label="New signing keys">
+                {SIGNING_KEY_CHOICES.map((choice) => (
+                  <button
+                    key={choice.value}
+                    type="button"
+                    className="vd-segment"
+                    role="radio"
+                    aria-checked={settings.signingKeys === choice.value}
+                    onClick={() => void patchSettings({ signingKeys: choice.value })}
+                  >
+                    {choice.label}
+                  </button>
+                ))}
+              </div>
             </Field>
           )}
 

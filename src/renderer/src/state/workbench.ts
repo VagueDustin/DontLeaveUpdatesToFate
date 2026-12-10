@@ -100,6 +100,7 @@ export function heldReason(item: UpdateItem): string | null {
   if (item.local) {
     return `A local build (${item.currentVersion}). The public version would replace it with a different build.`;
   }
+  if (item.deliberate && !item.pinned) return 'Chosen by hand only.';
   if (!item.pinned) return null;
   const source = item.source ?? '';
   if (source.startsWith('Updated through')) return `${source}, which installed it and has the same update.`;
@@ -119,7 +120,7 @@ export function canOverride(item: UpdateItem): boolean {
   // A pin is judged first: a local build that a dependency ALSO holds stays held, because overriding
   // it would perform exactly the upgrade the dependency check exists to prevent.
   if (item.pinned) return item.ownerKey !== undefined;
-  return item.local;
+  return item.local || item.deliberate === true;
 }
 
 export function buildRows(

@@ -12,7 +12,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { clearResolveCache, resolveBinary, runCommand } from '../src/main/exec.js';
+import {
+  clearResolveCache,
+  quitHeld,
+  resolveBinary,
+  runCommand,
+  uninterruptibleRunning,
+  whenQuitUnheld,
+} from '../src/main/exec.js';
 
 const posix = process.platform !== 'win32';
 
@@ -89,4 +96,80 @@ describe.skipIf(!posix)('cancel on POSIX', () => {
     expect(alive(grandchild)).toBe(false);
     await rm(dir, { recursive: true, force: true });
   }, 10_000);
+});
+
+describe.skipIf(!posix)('a command that holds the quit', () => {
+  it('holds a quit while it runs, and is still stopped by cancel', async () => {
+    // An AUR helper batch: quitting waits for it, but Cancel still stops it like any user command.
+    const controller = new AbortController();
+    let heldWhileRunning: boolean | null = null;
+    let uninterruptibleWhileRunning: boolean | null = null;
+    const dir = await mkdtemp(join(tmpdir(), 'dlutf-hold-'));
+    const script = join(dir, 'batch.sh');
+    await writeFile(script, '#!/bin/sh\necho started\nsleep 30\n');
+    await chmod(script, 0o755);
+
+    const startedAt = Date.now();
+    const result = await runCommand({
+      file: '/bin/sh',
+      args: [script],
+      timeoutMs: 20_000,
+      signal: controller.signal,
+      holdsQuit: true,
+      onLine: (line) => {
+        if (line !== 'started') return;
+        heldWhileRunning = quitHeld();
+        uninterruptibleWhileRunning = uninterruptibleRunning();
+        controller.abort();
+      },
+    });
+
+    expect(heldWhileRunning).toBe(true);
+    expect(uninterruptibleWhileRunning).toBe(false);
+    expect(result.cancelled).toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(10_000);
+    expect(quitHeld()).toBe(false);
+    await expect(whenQuitUnheld()).resolves.toBeUndefined();
+    await rm(dir, { recursive: true, force: true });
+  }, 15_000);
+});
+
+describe.skipIf(!posix)('an uninterruptible command whose grandchild keeps the pipes open', () => {
+  it('returns its own exit code shortly after it exits, with the output that arrived', async () => {
+    // The command prints a line, leaves a background sleep holding stdout and stderr, and exits 3.
+    // `close` never fires while the sleep lives, so only the grace period after `exit` can end the wait.
+    const dir = await mkdtemp(join(tmpdir(), 'dlutf-grace-'));
+    const script = join(dir, 'leaves-a-child.sh');
+    await writeFile(script, '#!/bin/sh\nsleep 30 &\necho $!\necho done\nexit 3\n');
+    await chmod(script, 0o755);
+
+    let grandchild = 0;
+    const startedAt = Date.now();
+    const result = await runCommand({
+      file: '/bin/sh',
+      args: [script],
+      timeoutMs: 20_000,
+      uninterruptible: true,
+      onLine: (line) => {
+        if (!grandchild && /^\d+$/.test(line.trim())) grandchild = Number(line.trim());
+      },
+    });
+    const took = Date.now() - startedAt;
+
+    try {
+      expect(result).toMatchObject({ code: 3, cancelled: false, timedOut: false });
+      expect(result.lines).toContain('done');
+      expect(took).toBeGreaterThanOrEqual(1_900);
+      expect(took).toBeLessThan(6_000);
+    } finally {
+      if (grandchild) {
+        try {
+          process.kill(grandchild, 'SIGKILL');
+        } catch {
+          /* already gone */
+        }
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

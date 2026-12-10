@@ -20,7 +20,7 @@ import type {
   UpdateItem,
   UpdateState,
 } from '@shared/types';
-import { isSkipped, skipKeyFor } from '@shared/types';
+import { isSkipped, skipKeyFor, skipVersionOf } from '@shared/types';
 import { offeredItems } from '@shared/offered';
 import { appendLines } from '@shared/loglines';
 import { Store } from './store.js';
@@ -76,8 +76,10 @@ export function providerLabel(id: string, providers: readonly { id: string; labe
 }
 
 /** The platform from app info, or a user-agent guess before app info has arrived. */
-export function uiPlatform(info: AppInfo | null): 'windows' | 'mac' {
-  return info?.platform ?? (navigator.userAgent.includes('Macintosh') ? 'mac' : 'windows');
+export function uiPlatform(info: AppInfo | null): 'windows' | 'mac' | 'linux' {
+  if (info) return info.platform;
+  if (navigator.userAgent.includes('Macintosh')) return 'mac';
+  return navigator.userAgent.includes('Linux') ? 'linux' : 'windows';
 }
 export const providersStore = new Store<ProviderInfo[]>([]);
 export const scanStore = new Store<ScanSnapshot>({
@@ -110,10 +112,15 @@ export const settingsStore = new Store<AppSettings>({
   verifyShortcuts: true,
   includeSelfUpdatingApps: false,
   checkForUpdates: true,
+  signingKeys: 'refuse',
 });
 export const elevationStore = new Store<ElevationState>({
-  // Until the main process answers, guess from the user agent so a Mac never flashes a Windows-only notice.
-  model: navigator.userAgent.includes('Macintosh') ? 'askpass' : 'relaunch',
+  // Until the main process answers, guess from the user agent so a Mac or Linux box never flashes a Windows-only notice.
+  model: navigator.userAgent.includes('Macintosh')
+    ? 'askpass'
+    : navigator.userAgent.includes('Linux')
+      ? 'polkit'
+      : 'relaunch',
   isElevated: false,
   recommended: false,
 });
@@ -129,6 +136,7 @@ export const updateStore = new Store<UpdateState>({
   checkedAt: null,
   error: null,
   blocked: null,
+  installCommand: null,
 });
 export const logStore = new Store<readonly LogLine[]>([]);
 export const toastStore = new Store<readonly Toast[]>([]);
@@ -375,7 +383,7 @@ export async function patchSettings(patch: Partial<AppSettings>): Promise<void> 
  */
 export async function skipPackage(item: UpdateItem, scope: 'version' | 'forever'): Promise<void> {
   const key = skipKeyFor(item);
-  const version = scope === 'forever' ? null : item.availableVersion;
+  const version = scope === 'forever' ? null : skipVersionOf(item);
   const existing = settingsStore.get().skipped;
 
   const kept =
@@ -390,7 +398,9 @@ export async function skipPackage(item: UpdateItem, scope: 'version' | 'forever'
     'info',
     scope === 'forever'
       ? `${item.name} will not be offered again.`
-      : `${item.name} ${item.availableVersion} skipped. It will reappear when a newer version is released.`,
+      : item.skipToken
+        ? `${item.name} skipped. It will reappear when the set of updates changes.`
+        : `${item.name} ${item.availableVersion} skipped. It will reappear when a newer version is released.`,
   );
   // Drop it from the current view straight away rather than waiting for a rescan.
   scanStore.set((prev) => ({

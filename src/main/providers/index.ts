@@ -6,11 +6,16 @@
  */
 
 import type { ProviderId } from '../../shared/types.js';
+import { aurProvider } from './aur.js';
 import { brewCaskProvider, brewFormulaProvider } from './brew.js';
 import { chocolateyProvider } from './chocolatey.js';
+import { dnfProvider } from './dnf.js';
+import { flatpakProvider } from './flatpak.js';
+import { fwupdProvider } from './fwupd.js';
 import { masProvider } from './mas.js';
 import { softwareUpdateProvider } from './softwareupdate.js';
 import { npmProvider, pnpmProvider } from './node.js';
+import { pacmanProvider } from './pacman.js';
 import { pipProvider } from './pip.js';
 import { cargoProvider, rustupProvider } from './rust.js';
 import { scoopProvider } from './scoop.js';
@@ -27,11 +32,13 @@ const macProviders: Provider[] = [
   uvToolProvider,
   uvPythonProvider,
 ];
+const linuxProviders: Provider[] = [dnfProvider, pacmanProvider, aurProvider, flatpakProvider, fwupdProvider, uvToolProvider, uvPythonProvider];
 const sharedProviders: Provider[] = [npmProvider, pnpmProvider, pipProvider, cargoProvider, rustupProvider];
 
 /** The providers for an OS, in sidebar order. */
 export function providersFor(os: NodeJS.Platform): Provider[] {
-  return [...(os === 'darwin' ? macProviders : windowsProviders), ...sharedProviders];
+  const own = os === 'darwin' ? macProviders : os === 'linux' ? linuxProviders : windowsProviders;
+  return [...own, ...sharedProviders];
 }
 
 export const providers: Provider[] = providersFor(process.platform);

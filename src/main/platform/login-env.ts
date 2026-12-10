@@ -1,9 +1,12 @@
 /**
- * mac-env.ts: the environment a Terminal window would have, for an app launched from Finder or the Dock.
+ * login-env.ts: the environment a terminal would have, for an app launched from Finder, the Dock or a
+ * Linux desktop launcher.
  *
  * GUI apps on macOS inherit launchd's minimal PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), which has no
- * `/opt/homebrew/bin`, so brew, npm, uv and cargo would all read as "not installed". The fix is to ask
- * the user's login shell once, at startup, what its environment is.
+ * `/opt/homebrew/bin`; on Linux a launcher starts the app with the session's environment, which lacks
+ * what the shell rc files add (`~/.cargo/bin`, `~/.local/bin`, nvm, pnpm). So brew, npm, uv and cargo
+ * would all read as "not installed". The fix is to ask the user's login shell once, at startup, what
+ * its environment is.
  *
  * This is the one shell the app starts. Its arguments are fixed (`-il`), the command it runs is a fixed
  * string sent on stdin (the argument filter rightly refuses the space in `env -0`), and the output is
@@ -38,15 +41,24 @@ export function pickEnv(env: Record<string, string>): NodeJS.ProcessEnv {
   return out;
 }
 
-/** Where managers live on a typical Mac, ahead of the PATH the app was launched with. */
-export function fallbackEnv(home: string, current: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const preferred = [
-    '/opt/homebrew/bin',
-    '/opt/homebrew/sbin',
-    '/usr/local/bin',
-    `${home}/.cargo/bin`,
-    `${home}/.local/bin`,
-  ];
+/** Where managers live on a typical machine, in the order they should win over the inherited PATH. */
+export function fallbackPathFor(os: 'mac' | 'linux', home: string): string[] {
+  if (os === 'linux') {
+    return [
+      `${home}/.local/bin`,
+      `${home}/.cargo/bin`,
+      '/usr/local/bin',
+      '/usr/bin',
+      '/usr/sbin',
+      '/var/lib/flatpak/exports/bin',
+    ];
+  }
+  return ['/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', `${home}/.cargo/bin`, `${home}/.local/bin`];
+}
+
+/** The fallback list ahead of the PATH the app was launched with. */
+export function fallbackEnv(home: string, current: NodeJS.ProcessEnv, os: 'mac' | 'linux' = 'mac'): NodeJS.ProcessEnv {
+  const preferred = fallbackPathFor(os, home);
   const existing = (current.PATH ?? '').split(':').filter(Boolean);
   const merged = [...preferred, ...existing.filter((dir) => !preferred.includes(dir))];
   return { PATH: merged.join(':') };
@@ -77,15 +89,28 @@ export function betweenMarkers(stdout: string): string | null {
   return stdout.slice(start + BEGIN.length + 1, end);
 }
 
-/** Ask the login shell for its environment; null when it fails, times out or reports no PATH. */
+/**
+ * Ask the login shell for its environment; null when it fails, times out or reports no PATH. The
+ * deadline is enforced here as well as passed to the runner, so a runner that ignores it cannot hold
+ * startup up.
+ */
 export async function readLoginShellEnv(shell: string, run: ShellRunner): Promise<NodeJS.ProcessEnv | null> {
-  const result = await run({
-    file: shell,
-    args: ['-il'],
-    timeoutMs: LOGIN_SHELL_TIMEOUT_MS,
-    input: COMMAND,
-    settleWhen: (stdout) => stdout.includes(END),
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), LOGIN_SHELL_TIMEOUT_MS);
+    timer.unref?.();
   });
+  const result = await Promise.race([
+    run({
+      file: shell,
+      args: ['-il'],
+      timeoutMs: LOGIN_SHELL_TIMEOUT_MS,
+      input: COMMAND,
+      settleWhen: (stdout) => stdout.includes(END),
+    }),
+    deadline,
+  ]).finally(() => clearTimeout(timer));
+  if (result === null) return null;
   const block = betweenMarkers(result.stdout);
   if (block === null) return null;
   const env = pickEnv(parseNulEnv(block));

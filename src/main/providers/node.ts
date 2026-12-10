@@ -11,9 +11,14 @@
  *    different places. Taking the first entry is correct for `-g`, where there is only one root.
  */
 
+import { access, constants } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { ProviderId, UpdateItem } from '../../shared/types.js';
-import type { CommandResult } from '../exec.js';
+import { assertSafeArg, type CommandResult } from '../exec.js';
 import { isAbsolutePath, safeJoin } from '../paths.js';
+import { managedByWording, systemManager } from '../platform/distro.js';
+import { platform } from '../platform/index.js';
+import { PKEXEC_UNAVAILABLE } from '../platform/polkit.js';
 import { parseLooseJson } from '../text.js';
 import { buildItem, locate, probeVersion, run, runQuiet, scanFailed } from './util.js';
 import { NOT_FOUND, type ProbeResult, type Provider, type ProviderRuntime } from './types.js';
@@ -74,6 +79,89 @@ function parseOutdated(
   return items;
 }
 
+/** Where the distro installs Node modules; what lives here is its package manager's to update. */
+const DISTRO_NODE_MODULES = '/usr/lib/node_modules/';
+
+/** On Linux, hold back the rows whose package sits in the distro's own module directory. */
+async function holdDistroPackages(items: UpdateItem[]): Promise<UpdateItem[]> {
+  if (platform.id !== 'linux' || !items.some((i) => i.location?.startsWith(DISTRO_NODE_MODULES))) return items;
+  const owner = managedByWording(await systemManager());
+  return items.map((item) =>
+    item.location?.startsWith(DISTRO_NODE_MODULES) ? { ...item, pinned: true, source: owner } : item,
+  );
+}
+
+/** Can this user create files in `dir` (or, when it does not exist yet, in the folder above it)? */
+async function writableDir(dir: string): Promise<boolean> {
+  for (const candidate of [dir, dirname(dir)]) {
+    try {
+      await access(candidate, constants.W_OK);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * `npm install --global`, through pkexec when the global prefix is not the user's to write.
+ *
+ * Writable (nvm, a prefix in the home folder): the command is unchanged. Not writable (`/usr/local`):
+ * root runs it, with the prefix spelled out because root reads no `~/.npmrc` of the user's and would
+ * otherwise pick its own, and with node's folder on PATH (see `rootPathFor`). Windows relaunches the whole app elevated and macOS has its own path, so
+ * neither is touched.
+ */
+async function installGlobal(item: UpdateItem, binary: string, rt: ProviderRuntime): Promise<CommandResult> {
+  const args = ['install', '--global', `${item.id}@latest`];
+  if (platform.id !== 'linux') return run(rt, binary, args);
+
+  const [root, prefix] = await Promise.all([
+    globalRootOf(rt, binary, ['root', '--global']),
+    globalRootOf(rt, binary, ['prefix', '--global']),
+  ]);
+  if (root === null || prefix === null || (await writableDir(root))) return run(rt, binary, args);
+
+  const elevation = platform.elevation;
+  if (elevation.kind !== 'polkit' || !(await elevation.available())) throw new Error(PKEXEC_UNAVAILABLE);
+  const npmArgs = ['install', '--global', '--prefix', prefix, `${item.id}@latest`];
+  const path = await rootPathFor(rt);
+  const wrapped = path
+    ? elevation.wrap(ENV, [`PATH=${path}`, binary, ...npmArgs])
+    : elevation.wrap(binary, npmArgs);
+  const ran = await run(rt, wrapped.file, wrapped.args, { uninterruptible: true });
+  return { ...ran, viaPkexec: true };
+}
+
+const ENV = '/usr/bin/env';
+const ROOT_PATH_TAIL = '/usr/sbin:/usr/bin:/sbin:/bin';
+
+/**
+ * The PATH npm needs when root runs it. pkexec resets PATH, and npm starts with `#!/usr/bin/env node`,
+ * so with Node in /usr/local/bin (or anywhere off pkexec's own PATH) env cannot find node and exits 127,
+ * which reads as "no password dialog". So the command runs as `env PATH=<node's folder>:... npm ...`.
+ * Null, with a log line, when node is not found or its folder holds a character no argument may carry;
+ * npm then runs as it did before, which works whenever node is on pkexec's PATH anyway.
+ */
+async function rootPathFor(rt: ProviderRuntime): Promise<string | null> {
+  const node = await locate('node');
+  if (!node) {
+    rt.emit('node was not found on PATH, so npm runs as root with the system PATH only.', 'warn');
+    return null;
+  }
+  const path = `${dirname(node)}:${ROOT_PATH_TAIL}`;
+  try {
+    assertSafeArg(`PATH=${path}`);
+  } catch {
+    rt.emit(
+      `The folder node is in (${dirname(node)}) cannot be passed on as PATH, so npm runs as root with the system PATH only.`,
+      'warn',
+    );
+    return null;
+  }
+  return path;
+}
+
 async function probeNodeManager(command: string, timeoutMs: number): Promise<ProbeResult> {
   const binary = await locate(command);
   if (!binary) return NOT_FOUND(command);
@@ -120,12 +208,12 @@ export const npmProvider: Provider = {
 
     const failure = scanFailed(result, items.length);
     if (failure) throw new Error(failure);
-    return items;
+    return holdDistroPackages(items);
   },
 
   async upgrade(item, info, rt): Promise<CommandResult> {
     // `npm update -g` refuses to cross a major boundary; an explicit @latest install does not.
-    return run(rt, info.binary!, ['install', '--global', `${item.id}@latest`]);
+    return installGlobal(item, info.binary!, rt);
   },
 };
 
@@ -150,7 +238,7 @@ export const pnpmProvider: Provider = {
 
     const failure = scanFailed(result, items.length);
     if (failure) throw new Error(failure);
-    return items;
+    return holdDistroPackages(items);
   },
 
   async upgrade(item, info, rt): Promise<CommandResult> {

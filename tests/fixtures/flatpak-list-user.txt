@@ -1,0 +1,2 @@
+com.daidouji.oneko	1.2.0	stable	764324392747
+org.gtk.Gtk3theme.Breeze	6.8.3	3.22	4edf6715cce3

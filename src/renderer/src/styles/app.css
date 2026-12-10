@@ -976,6 +976,12 @@ select {
   font-weight: 600;
 }
 
+.updatebar__command {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+  user-select: all;
+}
+
 .updatebar__grow {
   flex: 1 1 auto;
   min-width: 8px;

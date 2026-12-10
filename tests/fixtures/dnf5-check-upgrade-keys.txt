@@ -1,0 +1,18 @@
+Updating and loading repositories:
+ FATE - Formatted Article & Text Editor 100% |   5.2 KiB/s |   2.1 KiB |  00m00s
+ Claude Desktop (unofficial packaging)  100% |   1.8 KiB/s | 833.0   B |  00m00s
+ https://pkg.claude-desktop-debian.dev/ 100% |  36.1 KiB/s |   3.9 KiB |  00m00s
+ https://github.com/VagueDustin/FATE/re 100% |  10.8 KiB/s |   1.6 KiB |  00m00s
+Importing OpenPGP key 0xB2F71B42:
+ UserID     : "FATE Package Signing <enterprises@vaguedustin.com>"
+ Fingerprint: 5E78FD802EB3DDCCAB6F10268B2F82F6B2F71B42
+ From       : https://github.com/VagueDustin/FATE/releases/download/repodata/fate-archive-keyring.asc
+Is this ok [y/N]: Importing OpenPGP key 0xB912E0F1:
+ UserID     : "Claude Desktop Debian <claude-desktop-debian@users.noreply.github.com>"
+ Fingerprint: 87494CF73ACC0F23AA9557B86E29E413B912E0F1
+ From       : https://pkg.claude-desktop-debian.dev/KEY.gpg
+Is this ok [y/N]:  FATE - Formatted Article & Text Editor 100% |  12.1 KiB/s |   2.1 KiB |  00m00s
+>>> repomd.xml GPG signature verification error: Signing key not found
+ Claude Desktop (unofficial packaging)  ???% |   4.3 KiB/s | 833.0   B |  00m00s
+>>> repomd.xml GPG signature verification error: Signing key not found
+Repositories loaded.

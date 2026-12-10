@@ -220,6 +220,47 @@ export function powershellArgs(script: string): string[] {
 
 // ── running ───────────────────────────────────────────────────────────────────────────────────
 
+/*
+  Commands that hold the quit, in flight. A root package transaction writes into pipes whose only
+  reader is this process, so the app must not exit while one runs; an AUR helper batch starts pkexec
+  install steps of its own, which a quit could cut off. The quit guard in index.ts reads this.
+  `uninterruptible` implies holding the quit; `holdsQuit` holds it without changing how Cancel works.
+  Only Linux sets either, so on Windows and macOS both counts are always zero.
+*/
+let quitHoldsInFlight = 0;
+let uninterruptibleInFlight = 0;
+let idleWaiters: Array<() => void> = [];
+
+/** True while a command that holds the quit (a root transaction, an AUR batch) has started and not finished. */
+export function quitHeld(): boolean {
+  return quitHoldsInFlight > 0;
+}
+
+/** Resolves once no command holds the quit; at once when none does. */
+export function whenQuitUnheld(): Promise<void> {
+  if (quitHoldsInFlight === 0) return Promise.resolve();
+  return new Promise((resolve) => idleWaiters.push(resolve));
+}
+
+/** True while an uninterruptible command (a root package transaction) has started and not finished. */
+export function uninterruptibleRunning(): boolean {
+  return uninterruptibleInFlight > 0;
+}
+
+function quitHoldEnded(): void {
+  quitHoldsInFlight = Math.max(0, quitHoldsInFlight - 1);
+  if (quitHoldsInFlight > 0) return;
+  const waiters = idleWaiters;
+  idleWaiters = [];
+  for (const wake of waiters) wake();
+}
+
+/**
+ * How long an uninterruptible command's result waits for its pipes after the command has exited. A
+ * grandchild it left behind can hold them open indefinitely; the exit code is what matters.
+ */
+const UNINTERRUPTIBLE_DRAIN_MS = 2_000;
+
 export type StreamName = 'stdout' | 'stderr';
 
 export interface RunOptions {
@@ -250,6 +291,27 @@ export interface RunOptions {
    * `close` would then wait for the job, not the shell. The process group is stopped once it settles.
    */
   settleWhen?: (stdout: string) => boolean;
+  /**
+   * Answer the command's interactive prompts one by one, instead of a blanket `-y`.
+   *
+   * Called with the unterminated tail of stdout or stderr (cleaned, trailing space trimmed) whenever
+   * output pauses on a line with no newline: that is what a prompt looks like, `Is this ok [y/N]: `
+   * from dnf or `:: Proceed with installation? [Y/n] ` from pacman. Return the text to write to stdin
+   * (include the newline), or null to write nothing. `recent` is the last 20 complete lines from both
+   * streams, so a provider can tell which question it is being asked.
+   *
+   * With this set, stdin is a pipe kept open until the command exits. Cannot be combined with `input`.
+   */
+  answer?: (tail: string, recent: string[]) => string | null;
+  /** Never signal this process: on cancel or timeout, keep waiting and report through onOverrun. */
+  uninterruptible?: boolean;
+  /**
+   * Hold a quit of the app until this command exits, as an uninterruptible command does, while Cancel
+   * and the timeout still stop it. For an AUR helper batch, which runs as the user but starts its own
+   * pkexec install steps. `uninterruptible` implies it.
+   */
+  holdsQuit?: boolean;
+  onOverrun?: (reason: 'cancel' | 'timeout') => void;
 }
 
 export interface CommandResult {
@@ -266,9 +328,34 @@ export interface CommandResult {
   durationMs: number;
   /** The command line as a human would type it, for the log header. */
   display: string;
+  /**
+   * True when the command ran through polkit's `pkexec` (the elevation model's `wrap`). Set by the
+   * provider that wrapped it, not here: it is what tells the session that exit 126 and 127 are pkexec's
+   * own answers (dialog dismissed, no dialog available) rather than the package manager's.
+   */
+  viaPkexec?: boolean;
+  /**
+   * Set by a provider that read the transcript and knows why a failed command failed, in a sentence
+   * fit for the row (dnf: which signing key was refused, and how to accept it). Not retryable: the
+   * same command would fail the same way.
+   */
+  failureDetail?: string;
+  /** Set by a provider after a successful command when the system must restart to finish (dnf). */
+  restartPending?: boolean;
+  /** Set by a provider: how many signing keys the command imported, as the manager confirmed (dnf). */
+  keysAccepted?: number;
 }
 
 /** Quote for a `cmd.exe /c` verbatim command line. Safe because `"` can never appear in an arg. */
+/**
+ * How long an unterminated line must sit unchanged before it is taken for a prompt. Long enough that a
+ * chunk boundary inside a line being written does not look like one, short enough not to be noticed.
+ */
+const PROMPT_QUIET_MS = 150;
+
+/** How many complete lines `answer` is shown, to tell one question from another. */
+const RECENT_LINES = 20;
+
 function quoteForCmd(part: string): string {
   return /\s/.test(part) ? `"${part}"` : part;
 }
@@ -320,8 +407,38 @@ function childEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export async function runCommand(options: RunOptions): Promise<CommandResult> {
-  const { file, args, timeoutMs, signal, onLine, cwd, input, settleWhen } = options;
+  const { uninterruptible = false, holdsQuit = false } = options;
+  if (!uninterruptible && !holdsQuit) return execute(options);
 
+  // Counted before anything can throw, and released in finally, so no outcome can leak a hold.
+  quitHoldsInFlight++;
+  if (uninterruptible) uninterruptibleInFlight++;
+  try {
+    return await execute(options);
+  } finally {
+    if (uninterruptible) uninterruptibleInFlight = Math.max(0, uninterruptibleInFlight - 1);
+    quitHoldEnded();
+  }
+}
+
+async function execute(options: RunOptions): Promise<CommandResult> {
+  const {
+    file,
+    args,
+    timeoutMs,
+    signal,
+    onLine,
+    cwd,
+    input,
+    answer,
+    settleWhen,
+    uninterruptible = false,
+    onOverrun,
+  } = options;
+
+  if (input !== undefined && answer) {
+    throw new Error('runCommand takes input or answer, not both: input closes stdin, answer keeps it open.');
+  }
   for (const arg of args) assertSafeArg(arg);
 
   const startedAt = Date.now();
@@ -345,7 +462,7 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
   const viaCmd = ext === '.cmd' || ext === '.bat';
   const env = childEnv(options.extraEnv);
 
-  const stdin: 'ignore' | 'pipe' = input === undefined ? 'ignore' : 'pipe';
+  const stdin: 'ignore' | 'pipe' = input === undefined && !answer ? 'ignore' : 'pipe';
 
   const child = viaCmd
     ? spawn('cmd.exe', ['/d', '/s', '/c', cmdCommandLine(file, args)], {
@@ -370,6 +487,9 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
     child.stdin.on('error', () => undefined);
     child.stdin.end(input, 'utf8');
   }
+  // A prompt answered just as the command exits raises EPIPE; the exit code speaks for the run.
+  if (answer && child.stdin) child.stdin.on('error', () => undefined);
+  const running = (): boolean => child.exitCode === null && child.signalCode === null;
 
   const stdoutChunks: string[] = [];
   const stderrChunks: string[] = [];
@@ -396,6 +516,44 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
       onLine?.(line, name);
     };
 
+    /*
+      Prompt detection. A prompt is output that stopped on an unterminated line. A chunk boundary can
+      also fall mid-line, so the tail must sit unchanged for PROMPT_QUIET_MS first; any new output on
+      this stream restarts the wait, and once it has fired it does not fire again until new output
+      arrives, so one prompt is never answered twice. A tail ending in a carriage return is a progress
+      redraw, not a question.
+    */
+    let quiet: NodeJS.Timeout | null = null;
+    const watchForPrompt = (): void => {
+      if (quiet) clearTimeout(quiet);
+      quiet = null;
+      if (!answer || pending.length === 0 || pending.endsWith('\r')) return;
+      quiet = setTimeout(promptPaused, PROMPT_QUIET_MS);
+    };
+    const promptPaused = (): void => {
+      quiet = null;
+      if (!answer || settled || !running()) return;
+      const tail = cleanLine(pending);
+      if (tail.length === 0) return;
+      let reply: string | null;
+      try {
+        reply = answer(tail, lines.slice(-RECENT_LINES));
+      } catch {
+        // A broken answerer must not leave the command waiting forever (an uninterruptible one would
+        // wait for good). End of input is read as "no" by the package managers that prompt.
+        child.stdin?.end();
+        return;
+      }
+      if (reply === null) return;
+      child.stdin?.write(reply, 'utf8');
+      // The answer stands in for what a terminal would have echoed: it ends the prompt's line, and the
+      // transcript shows the question and the answer together.
+      pending = '';
+      const shown = `${tail} ${reply.replace(/\r?\n$/, '')}`.trimEnd();
+      lines.push(shown);
+      onLine?.(shown, name);
+    };
+
     stream.on('data', (chunk: Buffer) => {
       const text = decoder.write(chunk);
       if (!text) return;
@@ -404,9 +562,12 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
       const parts = pending.split('\n');
       pending = parts.pop() ?? '';
       for (const part of parts) emit(part);
+      watchForPrompt();
     });
 
     stream.on('end', () => {
+      if (quiet) clearTimeout(quiet);
+      quiet = null;
       const rest = decoder.end();
       if (rest) sink.push(rest);
       const leftover = pending + rest;
@@ -440,12 +601,35 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
     });
   }
 
+  /*
+    A package transaction running as root (dnf, pacman through pkexec) is never signalled, by Cancel or
+    by the timeout. Killing one midway is how a system ends up half upgraded, and the kill would fail
+    with EPERM anyway, since pkexec runs the tool as root. So an uninterruptible command only reports
+    the cancel or the timeout through onOverrun and goes on waiting; the result is the command's own.
+
+    The app cannot tell when pkexec's password dialog has been answered, so the transaction is treated
+    as possibly started from the moment the command is spawned, and Cancel never signals it at all. A
+    cancel that arrives before the spawn still abandons the step (the early return above). While the
+    dialog is still showing, the user can dismiss it themselves, and pkexec then exits 126.
+  */
+  const overrun = (reason: 'cancel' | 'timeout'): void => {
+    if (!settled) onOverrun?.(reason);
+  };
+
   const timer = setTimeout(() => {
+    if (uninterruptible) {
+      overrun('timeout');
+      return;
+    }
     timedOut = true;
     stop();
   }, timeoutMs);
 
   const onAbort = (): void => {
+    if (uninterruptible) {
+      overrun('cancel');
+      return;
+    }
     cancelled = true;
     stop();
   };
@@ -457,8 +641,13 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
     finishEarly = resolve;
     // After a cancel or timeout, a detached grandchild can keep the pipes open long after the command
     // itself has gone. Give the output half a second to drain, then report rather than wait on it.
+    // An uninterruptible command is never cancelled or timed out, so it gets the same treatment on
+    // every exit, with longer to drain: its exit code is the transaction's result.
     child.on('exit', (exitCode) => {
+      // Nothing is left to answer: release the pipe kept open for prompts.
+      if (answer) child.stdin?.destroy();
       if (cancelled || timedOut) setTimeout(() => resolve(exitCode), 500).unref();
+      else if (uninterruptible) setTimeout(() => resolve(exitCode), UNINTERRUPTIBLE_DRAIN_MS).unref();
     });
     child.on('error', (err: NodeJS.ErrnoException) => {
       spawnFailed = true;

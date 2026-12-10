@@ -1,6 +1,6 @@
 # ci.yml: the gate that runs what `npm run verify` runs, on every push and pull request.
 #
-# The app ships on Windows and macOS, so the suite runs on both. Path helpers in `src/main/paths.ts`
+# The app ships on Windows, macOS and Linux, so the suite runs on all three. Path helpers in `src/main/paths.ts`
 # pick Windows or POSIX rules from the shape of the path they are given (`pathFor`), so the `C:\...`
 # fixtures and the `/opt/homebrew/...` fixtures each mean the same thing on either runner.
 
@@ -51,6 +51,30 @@ jobs:
   verify-macos:
     name: Typecheck, brand lint and tests (macOS)
     runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Electron fetches its binary the first time something imports it. Left to the tests, several
+      # workers do that at once and collide ('tr.pak: The file exists'), which failed a release build.
+      - name: Fetch the Electron binary
+        run: npx install-electron --no
+
+      - name: Verify
+        run: npm run verify
+
+  verify-linux:
+    name: Typecheck, brand lint and tests (Linux)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:

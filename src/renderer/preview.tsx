@@ -252,6 +252,8 @@ const RUN_KEYS = ['winget:-:Git.Git', 'winget:-:GitHub.cli', 'pip:3.13:filelock'
 const state = new URLSearchParams(window.location.search).get('state') ?? 'running';
 /** `?state=macos` is the running state with Mac chrome: traffic-light inset, ⌘ hints, no UAC notice. */
 const mac = state === 'macos';
+/** `?state=linux` is the running state with Linux chrome: window buttons, Ctrl hints, no UAC notice. */
+const linux = state === 'linux';
 
 appInfoStore.set({
   productName: "Don't Leave Updates To Fate",
@@ -261,13 +263,13 @@ appInfoStore.set({
   node: '22',
   publisher: 'VagueDustin Enterprises',
   footer: 'Provided by VagueDustin Enterprises™ · © 2026 Don\'t Leave Updates To Fate. All rights reserved.',
-  platform: mac ? 'mac' : 'windows',
+  platform: mac ? 'mac' : linux ? 'linux' : 'windows',
   portable: false,
   isPackaged: true,
 });
 
 providersStore.set(mac ? MAC_PROVIDERS : PROVIDERS);
-elevationStore.set({ model: mac ? 'askpass' : 'relaunch', isElevated: false, recommended: true });
+elevationStore.set({ model: mac ? 'askpass' : linux ? 'polkit' : 'relaunch', isElevated: false, recommended: !linux });
 
 scanStore.set({
   phase: 'done',
@@ -299,7 +301,7 @@ if (mac) {
       job('mas:-:302584613', 'Kindle', 'mas', '7.69', 'queued'),
     ],
   });
-} else if (state === 'running') {
+} else if (state === 'running' || linux) {
   logStore.set(RUN_LOG.slice(0, 17));
   runStore.set({
     id: 'preview',
@@ -426,6 +428,7 @@ settingsStore.set({
   verifyShortcuts: true,
   includeSelfUpdatingApps: false,
   checkForUpdates: true,
+  signingKeys: 'refuse',
 });
 
 // Exposed for the screenshot harness only, so a stage that the stub bridge cannot reach can still be

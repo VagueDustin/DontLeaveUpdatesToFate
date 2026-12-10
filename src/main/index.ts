@@ -24,12 +24,35 @@ import type {
   UpdateState,
 } from '../shared/types.js';
 import { platform } from './platform/index.js';
-import { fallbackEnv } from './platform/mac-env.js';
-import { clearResolveCache } from './exec.js';
+import { fallbackEnv } from './platform/login-env.js';
+import {
+  clearResolveCache,
+  resolveBinary,
+  quitHeld,
+  runCommand,
+  uninterruptibleRunning,
+  whenQuitUnheld,
+} from './exec.js';
 import { LogStore, suggestedLogName } from './logstore.js';
 import { SelfUpdater, type SelfUpdaterDeps } from './self-update.js';
 import { macResource } from './platform/mac.js';
+import {
+  appImageLocationWritable,
+  appImageTarget,
+  linuxChannel,
+  linuxResource,
+  packageOwnerOf,
+  startAppImageSwap,
+} from './platform/linux-update.js';
 import { bundleOf, macInstallLocationWritable, startMacSwap } from './platform/mac-update.js';
+import {
+  FORCE_QUIT_BUTTONS,
+  FORCE_QUIT_DETAIL,
+  FORCE_QUIT_MESSAGE,
+  QUIT_FORCED,
+  QuitGuard,
+  SYSTEM_UPDATE_FINISHING,
+} from './quit-guard.js';
 import { Session } from './session.js';
 import { SettingsStore } from './settings.js';
 
@@ -62,8 +85,24 @@ const IS_STORE =
  * responsible instead. `store` is checked BEFORE portable because the two are not exclusive, an
  * MSIX can carry the portable executable and would otherwise be misread as one.
  */
-function updateChannel(): UpdateChannel {
+/** The AppImage file this process runs from, once `updateChannel` has proved it is one. */
+let appImagePath: string | null = null;
+
+async function updateChannel(): Promise<UpdateChannel> {
   if (!app.isPackaged) return 'dev';
+  // Linux: an AppImage announces itself; otherwise ask which package manager owns this executable.
+  // Neither means it was unpacked by hand, which is treated like a development run.
+  if (platform.id === 'linux') {
+    const exe = app.getPath('exe');
+    appImagePath = await appImageTarget(process.env, exe);
+    const owner = appImagePath
+      ? null
+      : await packageOwnerOf(exe, runCommand, resolveBinary, (text) => {
+          session?.log.append(text, 'warn');
+          session?.log.drain();
+        });
+    return linuxChannel({ APPIMAGE: appImagePath ?? undefined }, owner);
+  }
   if (IS_STORE) return 'store';
   return IS_PORTABLE ? 'portable' : 'installed';
 }
@@ -77,7 +116,7 @@ function updateChannel(): UpdateChannel {
  */
 /** The Mac updater's helper, and whether this copy can replace itself where it sits. */
 async function macUpdateDeps(): Promise<SelfUpdaterDeps['mac']> {
-  const bundle = updateTarget();
+  const bundle = updateTarget('installed');
   const writable = bundle ? await macInstallLocationWritable(bundle) : true;
   return {
     helper: macResource('swap-app.sh'),
@@ -86,10 +125,23 @@ async function macUpdateDeps(): Promise<SelfUpdaterDeps['mac']> {
   };
 }
 
-function updateTarget(): string | null {
+/** The Linux AppImage updater's helper, and whether this copy can replace itself where it sits. */
+async function linuxUpdateDeps(target: string | null): Promise<SelfUpdaterDeps['linux']> {
+  const writable = target ? await appImageLocationWritable(target) : true;
+  return {
+    helper: linuxResource('swap-appimage.sh', app.isPackaged, process.resourcesPath, app.getAppPath()),
+    blocked: writable ? null : 'Move the AppImage to a folder you can write to, to update it here.',
+    swap: startAppImageSwap,
+  };
+}
+
+function updateTarget(channel: UpdateChannel): string | null {
   if (!app.isPackaged) return null;
   // macOS replaces the whole .app bundle, not the executable inside it.
   if (platform.id === 'mac') return bundleOf(app.getPath('exe'));
+  // Linux: an AppImage replaces its own file. An rpm or Arch copy is replaced by its package manager,
+  // not by us, and a copy unpacked by hand has nothing to replace.
+  if (platform.id === 'linux') return channel === 'appimage' ? appImagePath : null;
   return IS_PORTABLE ? (process.env.PORTABLE_EXECUTABLE_FILE ?? null) : app.getPath('exe');
 }
 
@@ -97,6 +149,69 @@ let mainWindow: BrowserWindow | null = null;
 let session: Session | null = null;
 let settings: SettingsStore | null = null;
 let updater: SelfUpdater | null = null;
+
+/** Bring the main window forward for a notice or a question about a held quit. */
+function showMainWindow(): BrowserWindow | null {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  return mainWindow;
+}
+
+/**
+ * Holds a close or quit while a root package transaction or an AUR batch is running, then quits once
+ * it has exited; asking again offers "Quit anyway". With nothing holding the quit (always, on Windows
+ * and macOS) every request goes straight through. See quit-guard.ts.
+ */
+const quitGuard = new QuitGuard({
+  busy: quitHeld,
+  whenIdle: whenQuitUnheld,
+  announce: () => {
+    trace('quit: held until the system update finishes');
+    session?.log.append(SYSTEM_UPDATE_FINISHING, 'warn');
+    // Nothing else starts behind a root transaction; the log says "Finishing the transaction". An AUR
+    // batch is not cancelled: Cancel stops the helper, which is what holding the quit avoids. The
+    // quit that follows its exit disposes the session, and that stops the rest of the run.
+    if (uninterruptibleRunning()) session?.cancelRun();
+    session?.log.drain();
+    const window = showMainWindow();
+    if (window) {
+      void dialog.showMessageBox(window, {
+        type: 'info',
+        title: PRODUCT_NAME,
+        message: SYSTEM_UPDATE_FINISHING,
+        buttons: ['OK'],
+      });
+    }
+  },
+  confirmForce: async () => {
+    const options = {
+      type: 'warning' as const,
+      title: PRODUCT_NAME,
+      message: FORCE_QUIT_MESSAGE,
+      detail: FORCE_QUIT_DETAIL,
+      buttons: [...FORCE_QUIT_BUTTONS],
+      defaultId: 0,
+      cancelId: 0,
+    };
+    const window = showMainWindow();
+    const { response } = window
+      ? await dialog.showMessageBox(window, options)
+      : await dialog.showMessageBox(options);
+    return response === 1;
+  },
+  forceQuit: () => {
+    trace('quit: forced while a system update was still running');
+    session?.log.append(QUIT_FORCED, 'warn');
+    session?.log.drain();
+    // Let through by the guard: before-quit disposes the session and the app quits as usual.
+    app.quit();
+  },
+  quit: () => {
+    trace('quit: system update finished, quitting');
+    app.quit();
+  },
+});
 
 app.on('second-instance', () => {
   if (!mainWindow) return;
@@ -112,15 +227,15 @@ app.on('second-instance', () => {
  * from the outside "nothing happened". This is a few bytes per launch and answers "why did it not open".
  */
 /**
- * macOS: take PATH and the managers' variables from the login shell, or from a fixed list of the
- * usual locations, before anything probes for a binary. A no-op on Windows.
+ * macOS and Linux: take PATH and the managers' variables from the login shell, or from a fixed list of
+ * the usual locations, before anything probes for a binary. A no-op on Windows.
  */
 async function adoptShellEnvironment(): Promise<void> {
-  if (platform.id !== 'mac') return;
+  if (platform.id === 'windows') return;
   // A hard ceiling, whatever the shell does: startup never waits more than 3.5 seconds on it.
   const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_500).unref());
   const fromShell = await Promise.race([platform.loginShellEnv().catch(() => null), deadline]);
-  Object.assign(process.env, fromShell ?? fallbackEnv(homedir(), process.env));
+  Object.assign(process.env, fromShell ?? fallbackEnv(homedir(), process.env, platform.id));
   clearResolveCache();
   trace(`startup: envSource=${fromShell ? 'login-shell' : 'fallback'}`);
 }
@@ -168,7 +283,7 @@ function createWindow(): BrowserWindow {
     // Set here, not in CSS: Chromium paints this before the renderer's first frame, and the default
     // white would flash on every launch.
     backgroundColor: SURFACE_BASE,
-    // Windows draws its own min/max/close in the title bar. macOS keeps the native traffic lights,
+    // Windows and Linux draw their own min/max/close in the title bar. macOS keeps the native traffic lights,
     // inset into the same 46px bar, with the renderer leaving room for them on the left.
     ...(platform.id === 'mac'
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 } }
@@ -215,6 +330,11 @@ function createWindow(): BrowserWindow {
   } else {
     void window.loadFile(join(import.meta.dirname, '../renderer/index.html'));
   }
+
+  // Closing the window quits the app, so it is held the same way while a system update runs.
+  window.on('close', (event) => {
+    if (!quitGuard.request()) event.preventDefault();
+  });
 
   window.on('closed', () => {
     mainWindow = null;
@@ -299,6 +419,12 @@ function registerIpc(current: Session, store: SettingsStore): void {
   ipcMain.handle(IPC.updateCancel, () => updater?.cancel());
 
   ipcMain.handle(IPC.updateInstall, (): boolean => {
+    // Installing exits the app at once, which a running system update must not see.
+    if (quitHeld()) {
+      current.log.append('A system update is still finishing. Install the app update once it is done.', 'warn');
+      current.log.drain();
+      return false;
+    }
     const started = updater?.install() ?? false;
     if (!started) return false;
 
@@ -425,19 +551,22 @@ async function bootstrap(): Promise<void> {
     onProviders: (list) => push('providers:update', list),
   });
 
+  const channel = await updateChannel();
+  const target = updateTarget(channel);
   updater = new SelfUpdater({
     currentVersion: app.getVersion(),
-    channel: updateChannel(),
+    channel,
     // See SelfUpdaterDeps: the asset has to live somewhere Windows will run it from.
     downloadDir: app.getPath('downloads'),
     workDir: join(app.getPath('userData'), 'updates'),
-    targetExe: updateTarget(),
+    targetExe: target,
     log: (text, level) => {
       session?.log.append(text, level);
       session?.log.drain();
     },
     onState: (state) => push('update:state', state),
     mac: platform.id === 'mac' ? await macUpdateDeps() : undefined,
+    linux: channel === 'appimage' ? await linuxUpdateDeps(target) : undefined,
   });
 
   registerIpc(session, settings);
@@ -492,7 +621,7 @@ async function bootstrap(): Promise<void> {
   // Never on the Store channel, whatever the setting says. Windows owns the package there, so the
   // request could only ever produce a version number this app is not permitted to act on, and the
   // app's own claim that this is its only unprompted network call should stay true in every build.
-  if (settings.value.checkForUpdates && updateChannel() !== 'store') void updater.check(true);
+  if (settings.value.checkForUpdates && channel !== 'store') void updater.check(true);
 }
 
 // Traced rather than left to float: an exception here previously produced a process that exited with no
@@ -509,6 +638,11 @@ app.on('window-all-closed', () => {
   app.quit();
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  // Held while a root package transaction runs; quit-guard.ts quits again once it has exited.
+  if (!quitGuard.request()) {
+    event.preventDefault();
+    return;
+  }
   session?.dispose();
 });

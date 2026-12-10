@@ -191,12 +191,14 @@ export function Ledger({ wb }: { wb: Workbench }): JSX.Element {
           <div className="note" data-tone="error">
             <Icon name="alert" size={13} />
             <span>
-              {broken.length} {os === 'mac' ? 'app' : 'shortcut'}
-              {broken.length === 1 ? '' : 's'} stopped {os === 'mac' ? 'launching' : 'working'} during the last run:{' '}
+              {broken.length} {os === 'windows' ? 'shortcut' : os === 'linux' ? 'app launcher' : 'app'}
+              {broken.length === 1 ? '' : 's'} stopped {os === 'windows' ? 'working' : 'launching'} during the last run:{' '}
               {broken.map((s) => s.name).join(', ')}.{' '}
-              {os === 'mac'
-                ? 'An update moved or removed something the app needs: reinstall it.'
-                : 'An upgrade moved or removed the target: reinstall that app, or repoint the shortcut.'}
+              {os === 'windows'
+                ? 'An upgrade moved or removed the target: reinstall that app, or repoint the shortcut.'
+                : os === 'linux'
+                  ? 'An upgrade moved or removed the program the launcher points at: reinstall that app.'
+                  : 'An update moved or removed something the app needs: reinstall it.'}
             </span>
           </div>
         )}
