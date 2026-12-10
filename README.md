@@ -4,7 +4,7 @@
 
 **Every manager on this machine, read in one pass.**
 
-A desktop app for Windows and macOS that asks every package manager on your system what has fallen
+A desktop app for Windows, macOS and Linux that asks every package manager on your system what has fallen
 behind, then updates them one at a time with a live terminal readout you can export.
 
 Provided by VagueDustin Enterprises™.
@@ -25,7 +25,8 @@ Press one button and it asks every package manager on the machine what is out of
 | --- | --- |
 | **Windows** | winget, Chocolatey, Scoop |
 | **macOS** | Homebrew (tools and apps), the Mac App Store, macOS updates, uv (tools and Pythons) |
-| **Both** | npm, pnpm, pip, cargo, rustup |
+| **Linux** | dnf (Fedora), pacman (Arch, CachyOS), the AUR, Flatpak, firmware (fwupd), uv (tools and Pythons) |
+| **All three** | npm, pnpm, pip, cargo, rustup |
 
 It shows the lot in one table (installed version, available version, which manager it came from, where
 it lives on disk) and updates what you select, one package at a time, streaming every line of output
@@ -43,7 +44,7 @@ as it happens.
 - **pip, per interpreter.** A machine usually has several Pythons. All of them are found and scanned
   separately, so nothing hides behind whichever `pip` happens to be first on `PATH`.
 - **Where it is, on disk.** Every row carries the install location. Select it to show the folder in
-  Explorer or Finder, or copy the full path from the row menu.
+  Explorer, Finder or Files, or copy the full path from the row menu.
 - **A real terminal readout.** Every command is echoed before it runs, so an exported log reads as a
   transcript you could replay by hand.
 - **Export the log** as plain text, Markdown or JSON, with a header recording the app version, the OS,
@@ -51,9 +52,11 @@ as it happens.
   what was found, what happened to it, and where it lives.
 - **Honest about administrator rights.** On Windows, winget and Chocolatey install machine-wide, so the
   app offers one button to restart elevated. On a Mac, the few updates that need it ask for your
-  password in the standard macOS dialog, one at a time.
+  password in the standard macOS dialog, one at a time. On Linux they ask through the desktop's own
+  polkit dialog, and the app never runs as root.
 - **Cancel means cancel.** Cancelling stops the whole process tree, including an installer's own
-  helpers.
+  helpers. The one exception is a package transaction already running as root on Linux, which is
+  finished rather than killed (see [Administrator rights](#administrator-rights)).
 - **It updates itself,** from this repository's releases, after checking the download against the
   published checksum.
 
@@ -193,6 +196,97 @@ The installer installs to `C:\Program Files\VagueDustin Enterprises\Don't Leave 
 publisher folder, alongside the other products already there; the directory page still lets you change
 it.
 
+### Linux
+
+Three downloads, all x86_64. Pick the one your system installs software with:
+
+| Download | What it is |
+| --- | --- |
+| An `.rpm` | For Fedora. Install it with `sudo dnf install ./<file>.rpm`. |
+| An Arch package | For Arch, CachyOS and relatives. Install it with `sudo pacman -U ./<file>`. |
+| An `.AppImage` | Runs on any distro with no install: make it executable and open it. |
+
+Each release also carries the `SHA256SUMS` file the updater checks against. The Linux builds are
+**unsigned**, like the others.
+
+**Which sources appear depends on what is installed, not on the distro's name.** A source shows up when
+its manager is on the machine and actually owns the system, so a stray `pacman` binary on Fedora does not
+light up a second system source. In the order the sidebar lists them:
+
+- **dnf**, on Fedora, for dnf5 only. Updates are listed as your own user, with no password. Selected
+  packages upgrade in one `dnf5 upgrade` transaction, so there is one password dialog per run rather
+  than one per package. Restart-needed packages are marked.
+- **pacman**, on Arch, CachyOS, EndeavourOS and the rest. CachyOS works as Arch with extra repositories:
+  whatever `pacman.conf` lists is what gets read. See [Arch and CachyOS](#arch-and-cachyos).
+- **AUR**, through `paru`, or `yay` when there is no paru. The app never installs a helper.
+- **Flatpak**, for the user and the system installation separately, runtimes labelled as runtimes.
+- **Firmware**, from `fwupd` and the LVFS.
+- **uv**, **npm**, **pnpm**, **pip**, **cargo** and **rustup**, as on macOS, with the distro rules below.
+
+**Chosen by hand, never by "Select all".** AUR rows are build scripts written by strangers, and an
+unattended upgrade skips the review step the helper normally offers, so they are left out of "Update
+all" and have to be ticked deliberately, like a major macOS upgrade. Firmware rows are the same: a
+firmware update is not something to sweep up with the rest. An AUR upgrade can ask for the password more
+than once, one per install step, and the log says so before it starts. A firmware update needs a restart,
+which the app never does for you.
+
+#### Arch and CachyOS
+
+pacman supports only whole-system upgrades. Installing one package from a freshly synced database can
+leave the system unable to boot or run, so the app does not offer that. The scan produces **one row,
+"Full system upgrade"**, whose version column reads "N packages", and the packages with their versions
+are in the log and the row's detail pane. Upgrading always runs `pacman -Syu`, never anything partial.
+
+Listing updates needs `checkupdates` (from `pacman-contrib`) and `fakeroot`. Without them the source says
+"Install pacman-contrib and fakeroot to list updates safely." and offers nothing. Either way a scan syncs
+a private copy of the databases and never runs `pacman -Sy` against the live ones.
+
+If an upgrade fails after the databases were synced (for example because pacman refused a signing key),
+the sync databases are **newer than the installed packages until the next full upgrade**. Until then, do
+not install single packages with `pacman -S`; run the full upgrade, or fix the cause and let the app do it.
+
+#### Signing keys
+
+An update sometimes needs a repository or packager key the system has not accepted. Unattended, the
+managers answer yes on their own, which this app will not do by default. **Settings › New signing keys**
+has two values:
+
+- **Stop and tell me** (the default). The app never accepts a key. An update that needs one stops, before
+  it installs anything where the manager allows it, and the message names the repository and key and says
+  to accept it once in a terminal (for example `sudo dnf upgrade`). Other sources in the run carry on.
+- **Accept and log.** Keys offered by repositories already configured on the system are accepted, each
+  written to the log as a warning with its id, fingerprint and repository, and the run summary counts them.
+
+**A scan never imports a key, whatever the setting says.** On CachyOS an accepted repository key can still
+be untrusted by pacman until you sign it locally: `sudo pacman-key --lsign-key <id>`.
+
+#### What the distro owns
+
+The app never overwrites files a system package manager installed, and pip never gets
+`--break-system-packages`.
+
+- **pip.** Packages in a distro Python's system site are held with "Managed by dnf" or "Managed by
+  pacman". On a system whose Python is marked externally managed (PEP 668, as on Arch and CachyOS) the
+  user-site packages are held too, with the reason, because pip would refuse them.
+- **npm and pnpm.** Global packages under `/usr/lib/node_modules` are the distro's and are held. npm
+  globals under a prefix you cannot write (often `/usr/local`) upgrade through the polkit dialog.
+- **cargo and rustup** installed under `/usr` are held; the distro updates them.
+
+#### Not supported
+
+Said plainly, so nobody finds out after installing: **Snap**, **Homebrew on Linux**, **Fedora Atomic
+desktops** (Silverblue, Kinoite, where the dnf source reports that it cannot update this system and
+Flatpak and the language managers still work), **dnf 4** (RHEL-family and older Fedora), **Debian and
+Ubuntu**, and **arm64**.
+
+#### Known gap
+
+The polkit dialog, the pacman upgrade and the AUR upgrade cannot be exercised end to end in a container.
+They need a real Arch or CachyOS desktop, and that pass has not been done. Until it has, the Arch side is
+verified at the level of parsers, command lines and real output captured in containers, and a first run
+on a real Arch system should be treated accordingly. The firmware parser is checked against a
+constructed sample (see [Supported managers](#supported-managers)).
+
 ### Administrator rights
 
 **On a Mac there is no restart.** The few commands that need root (installing a macOS update, updating
@@ -200,6 +294,19 @@ an App Store app with current `mas`, and the occasional Homebrew app whose insta
 `sudo`, which shows the standard macOS password dialog through a small helper shipped with the app. The
 password goes from that dialog to `sudo` and nowhere else; the app never sees, stores or logs it. The
 exported log counts how many prompts were shown and how many were declined.
+
+**On Linux there is no restart either.** The commands that need root run through `pkexec`, which shows
+your desktop's own polkit password dialog (GNOME, KDE and the common agents all provide one). The
+password goes from that dialog to polkit and nowhere else; the app never sees, stores or logs it, never
+runs as root and installs no polkit policy. The dialog appears once per privileged command: one for a
+whole dnf or pacman upgrade, and possibly several for an AUR batch. If the dialog is dismissed the step
+says the password was not entered, and if the desktop session has no polkit agent it says that instead.
+Scans never need it.
+
+**A root transaction is never killed.** Cancel, or a timeout, before the password is answered simply
+abandons the step. After a dnf or pacman transaction has started, Cancel stops the queue behind it and the
+log says "Finishing the dnf transaction, then stopping": killing a package transaction midway is how a
+system ends up half upgraded. The per-package timeout does not kill it either; the app keeps waiting.
 
 **On Windows** the app deliberately starts **unelevated**, so scanning your npm globals doesn't need a
 UAC prompt. When a run needs administrator rights, use **Restart as admin** in the window bar.
@@ -232,12 +339,15 @@ Each kind of install gets the right artifact and the right way of installing it:
 | macOS | Closes the app; a helper mounts the downloaded disk image, swaps the new app into place, clears the quarantine flag and opens it. If anything fails, the current version stays and opens instead. |
 | Windows installed | Closes the app, then runs the installer's normal wizard. Not `/S`: silently replacing an application is not something software should do to someone, even at their own request. |
 | Windows portable | Closes the app, overwrites the exe you started with the new one, and starts it again. |
+| Linux AppImage | Closes the app; a shipped helper script waits for it to exit, swaps the new file in, marks it executable and opens it. Blocked, with the reason, when the file's folder is not writable. |
+| Linux rpm or Arch package | Downloads the matching package to Downloads and verifies it, shows it in Files, and shows the one command that installs it. It does not install it: replacing files a package manager owns is the package manager's job. |
 | Unpackaged (`npm run dev`) | Checks, but is never offered an artifact. |
 
 Every path hands off to a helper that waits for this process to exit before touching anything, because
 a running app cannot replace itself safely. Every attempt is recorded in `handover.log` in the app's
 data folder (`%APPDATA%\dont-leave-updates-to-fate\updates` on Windows,
-`~/Library/Application Support/dont-leave-updates-to-fate/updates` on a Mac).
+`~/Library/Application Support/dont-leave-updates-to-fate/updates` on a Mac,
+`~/.config/dont-leave-updates-to-fate/updates` on Linux).
 
 **The check is the only network request this app makes on its own.** Everything else is a package
 manager you asked to run. It is one call per launch, and Settings turns it off (the manual *Check now*
@@ -351,6 +461,11 @@ recovering from "close OBS and try again" does not mean a full rescan.
 | Homebrew (apps) | `brew outdated --cask --json=v2` | `brew upgrade --cask <name>` | ✅ macOS runner |
 | App Store | `mas outdated` | `sudo -A mas upgrade <id>` | ✅ 2 apps |
 | macOS updates | `softwareupdate --list` | `sudo -A softwareupdate --install <label>` | ✅ macOS runner |
+| dnf | `dnf5 check-upgrade` | `pkexec dnf5 upgrade <ids>` | ✅ Fedora 45 |
+| pacman | `checkupdates` | `pkexec pacman -Syu` | ✅ Arch and CachyOS containers |
+| AUR | `paru -Qua` or `yay -Qua` | `paru -S --aur --needed <names>` (`yay`: `aur/<name>`) | ✅ CachyOS container |
+| Flatpak | `flatpak remote-ls --updates` | `flatpak update --noninteractive -y <id>` | ✅ Fedora 45 |
+| Firmware | `fwupdmgr get-updates --json` | `fwupdmgr update <id> -y --no-reboot-check` | ⚠️ constructed sample |
 | uv tools | `uv tool list --outdated` | `uv tool upgrade <name>` | ✅ |
 | uv Pythons | `uv python list` | `uv python upgrade <minor>` | ✅ |
 | npm | `npm outdated --global --json` | `npm install --global <id>@latest` | ✅ |
@@ -360,7 +475,10 @@ recovering from "close OBS and try again" does not mean a full rescan.
 | cargo | `cargo install-update --list` | `cargo install-update <id>` | ⚠️ needs `cargo-update` |
 
 The rows marked ⚠️ are built from their documented output formats but could not be exercised on the
-machines this was built on. They fail safe: an unrecognised format yields zero rows rather than wrong
+machines this was built on (for firmware, the machine had no pending update to capture, so its parser's
+sample is real device data with a changed version, named as such in `tests/fixtures/`). The Linux rows
+are verified up to the command line and the captured output, not on a real Arch desktop (see
+[Known gap](#known-gap)). They fail safe: an unrecognised format yields zero rows rather than wrong
 rows, since a row is only accepted when it has a usable id and a version that is genuinely newer than
 what is installed. `cargo` reports itself as present but not capable until you install the subcommand
 that can answer the question:
@@ -415,7 +533,13 @@ npm run dev          # Electron with hot reload
 npm run verify       # typecheck + brand check + unit tests
 npm run dist:mac     # the Apple Silicon dmg into dist/ (on a Mac)
 npm run dist         # every Windows artifact into dist/ (on Windows)
+npm run dist:linux   # the rpm, Arch package and AppImage into dist/ (on Linux)
 ```
+
+On Linux, use Node 22 and `npm ci`; `npm run verify` is the same gate there as everywhere. If the Wayland
+window misbehaves under `npm run dev`, run it under X11 with
+`npx electron-vite dev -- --ozone-platform=x11`. `npm run dist:linux` needs `rpm` and `bsdtar`
+(libarchive) installed, or a container that has them.
 
 | Script | Does |
 | --- | --- |
@@ -425,6 +549,7 @@ npm run dist         # every Windows artifact into dist/ (on Windows)
 | `npm run icons` | regenerate the Windows icon and installer art |
 | `npm run icons:mac` | regenerate `resources/icon.icns` in Apple's icon shape (macOS only) |
 | `npm run dist:mac` | the macOS dmg |
+| `npm run dist:linux` | the Linux rpm, Arch package and AppImage |
 | `npm run dist:portable` / `dist:installer` | one Windows artifact |
 
 A checkout inside an iCloud-synced folder (such as `~/Documents` with Desktop & Documents sync on)
@@ -436,9 +561,10 @@ cannot be signed in place, because iCloud keeps adding Finder metadata. Build to
 **Unit tests (`npm test`)** are hermetic. Every parser runs against fixtures in `tests/fixtures/` that
 are verbatim output captured from real machines: winget, choco, npm, pip and rustup on Windows;
 Homebrew, `mas`, `softwareupdate` and uv on a Mac and on a GitHub macOS runner
-(`.github/workflows/capture-mac-fixtures.yml`). The failure mode here is a parser that looks right and
-silently drops or mangles rows, which is invisible without a real sample. CI runs the suite on both
-Windows and macOS.
+(`.github/workflows/capture-mac-fixtures.yml`); dnf, Flatpak and fwupd on a Fedora machine; and pacman,
+paru and yay in Arch Linux and CachyOS containers. The failure mode here is a parser that looks right and
+silently drops or mangles rows, which is invisible without a real sample. CI runs the suite on
+Windows, macOS and Linux.
 
 **Integration tests** are opt-in, because they run real package managers:
 
@@ -452,6 +578,11 @@ on. Upgrading a real package needs a second flag, because unlike the rest it cha
 ```bash
 FATE_INTEGRATION=1 FATE_UPGRADE_TARGET=filelock npx vitest run tests/integration.test.ts
 ```
+
+The signing-key behaviour, which has to hold for keys that only surface inside a transaction, is proven
+in disposable containers rather than by unit tests alone: `scripts/check-dnf-keys.mjs`,
+`scripts/check-pacman-keys.mjs` and `scripts/check-aur-keys.mjs` run the providers' real command lines
+against a prepared image with `podman`, and check both modes.
 
 **Design harness**, for interface states that are awkward to reach on demand:
 
@@ -473,7 +604,7 @@ src/shared/          types, brand strings, IPC channel names, shortcut labels, p
 src/main/
   exec.ts            the ONLY place a command is run (process groups on macOS, trees on Windows)
   platform/          everything that differs by OS: reveal, admin rights, the app check,
-                     the login-shell environment, the Mac self-update swap
+                     the login-shell environment, the Mac self-update swap, what the distro owns
   providers/         one file per manager, all satisfying the same contract
   session.ts         all app state, one owner, one place that pushes to the renderer
   release.ts         the GitHub Releases API, downloads, checksum verification
@@ -482,16 +613,18 @@ src/main/
 src/preload/         the contextBridge surface: fixed verbs, no generic invoke()
 src/renderer/        React 19, a small external store, hand-rolled virtualisation
 resources/mac/       the askpass and app-swap helpers shipped inside the Mac app
+resources/linux/     the AppImage swap helper
 ```
 
 What `exec.ts` exists to get right:
 
 1. **No shell, ever.** Arguments are checked against a deny-list of shell metacharacters (on macOS a
-   plain space is allowed, since nothing there passes through a shell) and package ids against an
+   plain space is allowed, since nothing there passes through a shell, and the same holds on Linux) and package ids against an
    allow-list, so there is nothing to inject with.
-2. **Stopping everything a command started.** `taskkill /T` on Windows; on a Mac each command leads its
-   own process group, which is signalled as a whole. Commands run through `sudo` only get SIGTERM,
-   which `sudo` passes on to the root process it started.
+2. **Stopping everything a command started.** `taskkill /T` on Windows; on a Mac and on Linux each
+   command leads its own process group, which is signalled as a whole. Commands run through `sudo` only
+   get SIGTERM, which `sudo` passes on to the root process it started. A command run through `pkexec`
+   as root is never signalled at all: it is waited for.
 3. **Windows `.cmd` shims, encodings and progress rewrites.** `npm`, `pnpm` and `scoop` are batch
    files that need `cmd.exe` with exact quoting; output can be UTF-8, UTF-8 with BOM or UTF-16LE; and
    winget and choco animate with `\r`, which is collapsed to what a terminal would show.
@@ -518,6 +651,10 @@ What `exec.ts` exists to get right:
   `https://github.com/`.
 - **Your Mac password never reaches the app.** It goes from the macOS dialog, through the bundled
   askpass helper, to `sudo`. The helper passes nothing to AppleScript but the prompt text, as data.
+- **Your Linux password never reaches the app either.** Root commands go through `pkexec` and the
+  desktop's polkit dialog. The app is never run as root and installs no polkit policy.
+- **A scan never imports a signing key,** and by default neither does an upgrade: Settings › New signing
+  keys refuses unless you switch it to accept, and accepted keys are logged and counted.
 - The Mac update helper receives its paths through its environment, never as code, and keeps the
   installed version if anything about the swap fails.
 
