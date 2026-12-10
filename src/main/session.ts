@@ -791,7 +791,7 @@ export class Session {
       osVersion,
       platform: platform.id,
       elevated: platform.elevation.kind === 'relaunch' ? await platform.elevation.isElevated() : false,
-      adminPrompts: platform.elevation.kind === 'askpass' ? platform.elevation.stats() : null,
+      adminPrompts: platform.elevation.kind === 'askpass' || platform.elevation.kind === 'polkit' ? platform.elevation.stats() : null,
       providers: this.infos.map((p) => ({
         label: p.label,
         version: p.version,

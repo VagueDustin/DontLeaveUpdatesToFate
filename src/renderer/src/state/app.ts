@@ -76,8 +76,10 @@ export function providerLabel(id: string, providers: readonly { id: string; labe
 }
 
 /** The platform from app info, or a user-agent guess before app info has arrived. */
-export function uiPlatform(info: AppInfo | null): 'windows' | 'mac' {
-  return info?.platform ?? (navigator.userAgent.includes('Macintosh') ? 'mac' : 'windows');
+export function uiPlatform(info: AppInfo | null): 'windows' | 'mac' | 'linux' {
+  if (info) return info.platform;
+  if (navigator.userAgent.includes('Macintosh')) return 'mac';
+  return navigator.userAgent.includes('Linux') ? 'linux' : 'windows';
 }
 export const providersStore = new Store<ProviderInfo[]>([]);
 export const scanStore = new Store<ScanSnapshot>({

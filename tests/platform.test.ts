@@ -15,7 +15,8 @@ const fixture = (name: string): string => readFileSync(join(import.meta.dirname,
 
 describe('platform selection', () => {
   it('picks the implementation for the running OS', () => {
-    expect(platform.id).toBe(process.platform === 'win32' ? 'windows' : 'mac');
+    const expected = { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.platform as string] ?? 'windows';
+    expect(platform.id).toBe(expected);
   });
 
   it('windows elevation model is relaunch, mac is askpass', () => {

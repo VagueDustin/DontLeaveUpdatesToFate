@@ -90,6 +90,8 @@ function updateTarget(): string | null {
   if (!app.isPackaged) return null;
   // macOS replaces the whole .app bundle, not the executable inside it.
   if (platform.id === 'mac') return bundleOf(app.getPath('exe'));
+  // Linux has no self-update yet; an installed binary is replaced by the package manager, not by us.
+  if (platform.id === 'linux') return null;
   return IS_PORTABLE ? (process.env.PORTABLE_EXECUTABLE_FILE ?? null) : app.getPath('exe');
 }
 

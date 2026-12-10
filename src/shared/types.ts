@@ -317,8 +317,8 @@ export interface UpdateState {
 }
 
 export interface ElevationState {
-  /** `relaunch`: Windows UAC restart. `askpass`: macOS asks per command, so there is nothing to restart. */
-  model: 'relaunch' | 'askpass';
+  /** `relaunch`: Windows UAC restart. `askpass`: macOS asks per command, so there is nothing to restart. `polkit`: Linux, same. */
+  model: 'relaunch' | 'askpass' | 'polkit';
   isElevated: boolean;
   /** True when at least one available provider generally needs admin. */
   recommended: boolean;
@@ -333,7 +333,7 @@ export interface AppInfo {
   publisher: string;
   footer: string;
   /** Which window chrome and shortcut labels to use. */
-  platform: 'windows' | 'mac';
+  platform: 'windows' | 'mac' | 'linux';
   /** True when running from the single-file portable build. */
   portable: boolean;
   isPackaged: boolean;

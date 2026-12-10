@@ -205,7 +205,7 @@ export class LogStore {
 
 export interface ExportMeta {
   /** Which OS produced the log; decides the OS label and whether elevation or admin prompts are shown. */
-  platform: 'windows' | 'mac';
+  platform: 'windows' | 'mac' | 'linux';
   appVersion: string;
   electronVersion: string;
   osVersion: string;
@@ -296,10 +296,10 @@ const LEVEL_TAG: Record<LogLevel, string> = {
 
 /** The OS line and the privilege line, which differ by platform. */
 function environmentLines(meta: ExportMeta): Array<[string, string]> {
-  if (meta.platform === 'mac') {
+  if (meta.platform === 'mac' || meta.platform === 'linux') {
     const p = meta.adminPrompts ?? { shown: 0, declined: 0 };
     return [
-      ['macOS', meta.osVersion],
+      [meta.platform === 'mac' ? 'macOS' : 'Linux', meta.osVersion],
       ['Admin', `${p.shown} prompt${p.shown === 1 ? '' : 's'}, ${p.declined} declined`],
     ];
   }
@@ -420,7 +420,7 @@ function exportJson(lines: LogLine[], meta: ExportMeta, dropped: number): string
         electronVersion: meta.electronVersion,
         platform: meta.platform,
         osVersion: meta.osVersion,
-        ...(meta.platform === 'mac' ? { adminPrompts: meta.adminPrompts } : { elevated: meta.elevated }),
+        ...(meta.platform !== 'windows' ? { adminPrompts: meta.adminPrompts } : { elevated: meta.elevated }),
       },
       result: { updated: meta.updated, failed: meta.failed, skipped: meta.skipped },
       providers: meta.providers,

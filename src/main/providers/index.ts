@@ -27,11 +27,13 @@ const macProviders: Provider[] = [
   uvToolProvider,
   uvPythonProvider,
 ];
+const linuxProviders: Provider[] = [uvToolProvider, uvPythonProvider];
 const sharedProviders: Provider[] = [npmProvider, pnpmProvider, pipProvider, cargoProvider, rustupProvider];
 
 /** The providers for an OS, in sidebar order. */
 export function providersFor(os: NodeJS.Platform): Provider[] {
-  return [...(os === 'darwin' ? macProviders : windowsProviders), ...sharedProviders];
+  const own = os === 'darwin' ? macProviders : os === 'linux' ? linuxProviders : windowsProviders;
+  return [...own, ...sharedProviders];
 }
 
 export const providers: Provider[] = providersFor(process.platform);
