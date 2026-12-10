@@ -385,13 +385,19 @@ export class Session {
     const held = this.scanState.items.filter(
       (item) => item.pinned && (this.settings.value.includeUncertain || !item.uncertain),
     ).length;
-    const total = this.scanState.items.length - hidden - held;
+    // Rows chosen by hand only (AUR, firmware) are not taken by "Update all" either, so they are not
+    // "waiting"; they get their own count. Only Linux adapters set `deliberate`.
+    const byHand = this.scanState.items.filter(
+      (item) => item.deliberate && !item.pinned && (this.settings.value.includeUncertain || !item.uncertain),
+    ).length;
+    const total = this.scanState.items.length - hidden - held - byHand;
     const seconds = ((this.scanState.finishedAt! - this.scanState.startedAt!) / 1000).toFixed(1);
     this.log.append(
       cancelled
         ? 'Scan cancelled.'
         : `Scan complete in ${seconds}s, ${total} update(s) waiting.` +
           (held > 0 ? ` ${held} held back.` : '') +
+          (byHand > 0 ? ` ${byHand} chosen by hand only.` : '') +
           (hidden > 0
             ? ` ${hidden} hidden because the installed version is unknown; show them in Settings.`
             : ''),
@@ -1292,6 +1298,15 @@ function classify(provider: ProviderId, result: CommandResult): Verdict {
     return { status: 'failed', detail: `Sign in to the App Store and try again.${suffix}`, retryable: true };
   }
   if (looksLikePermissionFailure(combined)) {
+    // Linux has no "Restart as admin": root comes from the password dialog, one command at a time.
+    if (platform.id === 'linux') {
+      return {
+        status: 'failed',
+        detail: result.viaPkexec
+          ? `Access denied. The password dialog was declined or is not available here.${suffix}`
+          : `Access denied: this folder is not writable by your user.${suffix}`,
+      };
+    }
     return {
       status: 'failed',
       detail: `Access denied, this package needs an elevated process. Try "Restart as admin".${suffix}`,

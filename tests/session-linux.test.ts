@@ -1,10 +1,16 @@
 /**
- * session-system-upgrade.test.ts: AUR packages are not built on a half-updated Arch system.
+ * session-linux.test.ts: what the session does differently on Linux.
+ *
+ * AUR packages are not built on a half-updated Arch system.
  *
  * pacman -Syu syncs the databases before it upgrades anything. If it then fails, the AUR helper that
  * runs next would install repo dependencies from the newer databases onto a system that is still on the
  * old ones: a partial upgrade, made by the app. So a run whose pacman step did not succeed skips its AUR
  * rows, and says why.
+ *
+ * A permission failure names a cause Linux has (a declined password dialog, a folder this user cannot
+ * write), never "Restart as admin", which Linux does not offer. And the scan summary does not count rows
+ * that are only ever chosen by hand (AUR, firmware) as waiting for "Update all".
  *
  * The providers are stubbed, and the registry is the Linux one on every OS so this runs everywhere.
  */
@@ -42,7 +48,7 @@ vi.mock('../src/main/platform/index.js', async (importOriginal) => {
 });
 
 import { providers } from '../src/main/providers/index.js';
-import { AUR_AFTER_FAILED_UPGRADE, Session } from '../src/main/session.js';
+import { AUR_AFTER_FAILED_UPGRADE, Session, __test } from '../src/main/session.js';
 
 const USABLE: ProviderId[] = ['pacman', 'aur', 'npm'];
 
@@ -128,6 +134,19 @@ afterEach(() => {
   originals.clear();
 });
 
+async function scanned(): Promise<{ session: Session; log: string[] }> {
+  const log: string[] = [];
+  const session = new Session(fakeSettings(), {
+    onLog: (batch) => void log.push(...batch.map((line) => line.text)),
+    onScan: () => undefined,
+    onRun: () => undefined,
+    onProviders: () => undefined,
+  });
+  await session.refreshProviders();
+  await session.startScan();
+  return { session, log };
+}
+
 async function runOf(keys: string[]): Promise<{ run: RunSnapshot; log: string[] }> {
   const log: string[] = [];
   const session = new Session(fakeSettings(), {
@@ -178,5 +197,45 @@ describe('AUR after the full system upgrade', () => {
     const { run } = await runOf(AUR);
     expect(calls.some((call) => call.includes('aur:'))).toBe(true);
     for (const key of AUR) expect(statusOf(run, key)).toMatchObject({ status: 'success' });
+  });
+});
+
+describe('a permission failure on Linux', () => {
+  const denied = (patch: Partial<CommandResult> = {}): CommandResult =>
+    result({ code: 243, stderr: 'npm error code EACCES\nnpm error Error: EACCES: permission denied, mkdir', ...patch });
+
+  it('says the folder is not writable, not "Restart as admin", when it ran as the user', () => {
+    const verdict = __test.classify('npm', denied());
+    expect(verdict.status).toBe('failed');
+    expect(verdict.detail).not.toMatch(/Restart as admin/);
+    expect(verdict.detail).toMatch(/not writable/i);
+  });
+
+  it('points at the password dialog when it went through pkexec', () => {
+    const verdict = __test.classify('npm', denied({ viaPkexec: true }));
+    expect(verdict.detail).not.toMatch(/Restart as admin/);
+    expect(verdict.detail).toMatch(/password dialog/i);
+  });
+});
+
+describe('the scan summary on Linux', () => {
+  it('counts rows chosen by hand only on their own, not as waiting', async () => {
+    outdated = [
+      { ...item('aur', 'yay-bin'), deliberate: true },
+      { ...item('aur', 'paru-bin'), deliberate: true },
+      item('npm', 'a'),
+    ];
+    const { session, log } = await scanned();
+    session.dispose();
+    const summary = log.find((line) => line.startsWith('Scan complete'))!;
+    expect(summary).toMatch(/, 1 update\(s\) waiting\. 2 chosen by hand only\.$/);
+  });
+
+  it('says nothing about rows chosen by hand when there are none', async () => {
+    outdated = [item('npm', 'a')];
+    const { session, log } = await scanned();
+    session.dispose();
+    const summary = log.find((line) => line.startsWith('Scan complete'))!;
+    expect(summary).toMatch(/, 1 update\(s\) waiting\.$/);
   });
 });

@@ -378,6 +378,17 @@ export function linuxPipHold(input: {
   return input.hasMarker ? PEP_668_REASON : null;
 }
 
+/**
+ * The distro path of a Linux interpreter, or null when it is not the distro's. Its PATH entry is not
+ * enough: /usr/local/bin/python3 can be a link to /usr/bin/python3.13, which is still the distro's
+ * Python. So the real path is checked as well, and whichever is under /usr is returned.
+ */
+async function distroInterpreter(path: string, real?: string): Promise<string | null> {
+  if (isDistroPath(path)) return path;
+  const resolved = real ?? (await realpath(path).catch(() => path));
+  return isDistroPath(resolved) ? resolved : null;
+}
+
 function windowsEnvironmentLabel(candidate: { tag: string; path: string }): string {
   return candidate.tag === 'default'
     ? 'Python (default)'
@@ -522,7 +533,7 @@ export const pipProvider: Provider = {
       const owner =
         os === 'mac'
           ? managedBy(candidate.path, await hasExternallyManagedMarker(candidate.path, timeoutMs), brewPrefix, uvPythonDir)
-          : os === 'linux' && !isDistroPath(candidate.path)
+          : os === 'linux' && !(await distroInterpreter(candidate.path, candidate.real))
             ? linuxManagedBy(candidate.path, await hasExternallyManagedMarker(candidate.path, timeoutMs), null, uvPythonDir)
             : null;
 
@@ -581,12 +592,15 @@ export const pipProvider: Provider = {
       user site is offered (or held, where PEP 668 refuses even that). What decides it is learned once
       per such interpreter.
     */
-    const distroFacts = new Map<string, { hasMarker: boolean; userSite: string | null }>();
+    const distroFacts = new Map<string, { interpreter: string; hasMarker: boolean; userSite: string | null }>();
     const manager = platform.id === 'linux' ? await systemManager() : null;
     if (platform.id === 'linux') {
       for (const env of environments) {
-        if (!isDistroPath(env.path) || env.managedBy) continue;
+        if (env.managedBy) continue;
+        const interpreter = await distroInterpreter(env.path);
+        if (!interpreter) continue;
         distroFacts.set(env.id, {
+          interpreter,
           hasMarker: await hasExternallyManagedMarker(env.path, rt.timeoutMs),
           userSite: await userSiteOf(env.path, rt.signal),
         });
@@ -632,7 +646,7 @@ export const pipProvider: Provider = {
           const location = locations.get(distributionKey(entry.name)) ?? null;
           const facts = distroFacts.get(env.id);
           const distroHold = facts
-            ? linuxPipHold({ interpreter: env.path, manager, location, ...facts })
+            ? linuxPipHold({ manager, location, ...facts })
             : null;
           // "Managed by dnf" stands alone, as on macOS; a reason is prefixed with its Python.
           const distroSource = distroHold?.startsWith('Managed by') ? distroHold : `${env.label} · ${distroHold}`;
@@ -689,10 +703,11 @@ export const pipProvider: Provider = {
 
     const python = env?.path ?? info.binary!;
     const userSite = item.location ? await userSiteOf(python, rt.signal) : null;
-    if (platform.id === 'linux' && isDistroPath(python)) {
+    const distro = platform.id === 'linux' ? await distroInterpreter(python) : null;
+    if (distro) {
       // The scan holds these rows; this is the same rule again for a row that reaches here anyway.
       const hold = linuxPipHold({
-        interpreter: python,
+        interpreter: distro,
         hasMarker: await hasExternallyManagedMarker(python, rt.timeoutMs),
         manager: await systemManager(),
         location: item.location,

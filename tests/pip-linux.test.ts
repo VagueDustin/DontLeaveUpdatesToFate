@@ -284,6 +284,27 @@ describe.skipIf(process.platform === 'win32')('pip scan and upgrade on a distro 
     expect(runCommandMock.mock.calls.flatMap(([o]) => (o as RunOptions).args)).not.toContain('--break-system-packages');
   });
 
+  it('treats a link to a distro Python as the distro Python: holds its system site, and refuses to upgrade there', async () => {
+    managerMock.mockResolvedValue('dnf');
+    // /usr/local/bin/python3 -> /usr/bin/python3.13, say. /usr/bin/env stands in for the distro
+    // interpreter: it exists on every POSIX system, and the interpreter itself never runs here.
+    const linked = join(stdlib, 'python3');
+    await symlink('/usr/bin/env', linked);
+    const linkedInfo: ProviderInfo = {
+      ...info,
+      binary: linked,
+      environments: [{ id: '3.15', label: 'Python 3.15 · system', path: linked, managedBy: null }],
+    };
+    const items = await pipProvider.scan(linkedInfo, rt);
+    expect(items.find((i) => i.id === 'click')).toMatchObject({ pinned: true, source: 'Managed by dnf' });
+    expect(items.find((i) => i.id === 'httpx')).toMatchObject({ pinned: false });
+
+    calls.length = 0;
+    const click = items.find((i) => i.id === 'click')!;
+    await expect(pipProvider.upgrade(click, linkedInfo, rt)).rejects.toThrow(/Managed by dnf, so click was not upgraded with pip/);
+    expect(calls.some((c) => c.args.includes('install'))).toBe(false);
+  });
+
   it('a uv-managed Python behaves as on macOS: listed whole, pinned as Managed by uv, never upgraded', async () => {
     const uvPython = '/home/dev/.local/share/uv/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12';
     const uvInfo: ProviderInfo = {
