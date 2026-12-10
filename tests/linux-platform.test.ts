@@ -30,6 +30,10 @@ describe('parseOsRelease', () => {
     );
   });
 
+  it('names CachyOS from its captured os-release', () => {
+    expect(parseOsRelease(fixture('os-release-cachyos.txt'), '6.18.2-2-cachyos')).toBe('CachyOS, kernel 6.18.2-2-cachyos');
+  });
+
   it('falls back to a plain label when os-release says nothing useful', () => {
     expect(parseOsRelease('', '6.1.0')).toBe('Linux, kernel 6.1.0');
   });

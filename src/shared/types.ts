@@ -21,6 +21,7 @@ export const PROVIDER_IDS = [
   'mas',
   'softwareupdate',
   'dnf',
+  'pacman',
   'flatpak',
   'fwupd',
   'uv-tool',
@@ -137,6 +138,11 @@ export interface UpdateItem {
    * version string.
    */
   deliberate?: boolean;
+  /**
+   * The packages behind a row that stands for many: pacman's "Full system upgrade", whose versions read
+   * "Installed" and "N packages". Shown as a list in the detail pane.
+   */
+  contents?: { name: string; current: string; available: string }[];
 }
 
 export type ScanPhase = 'idle' | 'scanning' | 'done' | 'cancelled' | 'error';

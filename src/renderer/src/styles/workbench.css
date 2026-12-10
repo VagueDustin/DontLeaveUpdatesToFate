@@ -687,6 +687,21 @@ button.src--off { cursor: pointer; }
 .leap__mid { justify-items: center; padding-bottom: 3px; }
 .leap__mid em { font-style: normal; font-size: 11px; font-weight: 500; color: var(--text-faint); }
 
+/* The packages behind one row (pacman's Full system upgrade): long, so it scrolls. */
+.contents {
+  list-style: none;
+  margin: 0;
+  padding: 8px 12px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--hair);
+  font: 11.5px/1.6 var(--font-mono);
+}
+.contents li { display: flex; justify-content: space-between; gap: 12px; }
+.contents__name { min-width: 0; color: var(--text-primary); overflow-wrap: anywhere; }
+.contents__v { color: var(--text-muted); white-space: nowrap; }
+
 .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .checks li {
   display: grid;

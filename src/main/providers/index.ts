@@ -14,6 +14,7 @@ import { fwupdProvider } from './fwupd.js';
 import { masProvider } from './mas.js';
 import { softwareUpdateProvider } from './softwareupdate.js';
 import { npmProvider, pnpmProvider } from './node.js';
+import { pacmanProvider } from './pacman.js';
 import { pipProvider } from './pip.js';
 import { cargoProvider, rustupProvider } from './rust.js';
 import { scoopProvider } from './scoop.js';
@@ -30,7 +31,7 @@ const macProviders: Provider[] = [
   uvToolProvider,
   uvPythonProvider,
 ];
-const linuxProviders: Provider[] = [dnfProvider, flatpakProvider, fwupdProvider, uvToolProvider, uvPythonProvider];
+const linuxProviders: Provider[] = [dnfProvider, pacmanProvider, flatpakProvider, fwupdProvider, uvToolProvider, uvPythonProvider];
 const sharedProviders: Provider[] = [npmProvider, pnpmProvider, pipProvider, cargoProvider, rustupProvider];
 
 /** The providers for an OS, in sidebar order. */

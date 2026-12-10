@@ -37,15 +37,12 @@ describe('providersFor', () => {
 describe('providersFor linux', () => {
   it('lists the Linux providers, with no Windows or macOS system source', () => {
     const ids = providersFor('linux').map((p) => p.id);
-    expect(ids).toEqual(['dnf', 'flatpak', 'fwupd', 'uv-tool', 'uv-python', 'npm', 'pnpm', 'pip', 'cargo', 'rustup']);
+    expect(ids).toEqual(['dnf', 'pacman', 'flatpak', 'fwupd', 'uv-tool', 'uv-python', 'npm', 'pnpm', 'pip', 'cargo', 'rustup']);
     for (const foreign of ['winget', 'chocolatey', 'scoop', 'brew', 'brew-cask', 'mas', 'softwareupdate']) {
       expect(ids).not.toContain(foreign);
     }
   });
 });
-
-// TODO(Task 11): once the CachyOS container exists, capture tests/fixtures/os-release-cachyos.txt
-// and add its parseOsRelease assertion to tests/linux-platform.test.ts.
 
 describe('includeSelfUpdatingApps setting', () => {
   it('defaults to off, matching brew', () => {

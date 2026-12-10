@@ -79,6 +79,22 @@ function Package({ row, wb }: { row: Row; wb: Workbench }): JSX.Element {
         </div>
       </div>
 
+      {item.contents && item.contents.length > 0 && (
+        <>
+          <h3 className="label dossier__h">Packages in this upgrade</h3>
+          <ul className="contents">
+            {item.contents.map((pkg) => (
+              <li key={pkg.name}>
+                <span className="contents__name">{pkg.name}</span>
+                <span className="contents__v">
+                  {pkg.current} → {pkg.available}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
       <h3 className="label dossier__h">{row.state === 'done' ? 'Result' : 'Before you update'}</h3>
       <ul className="checks">
         {row.state === 'done' ? (

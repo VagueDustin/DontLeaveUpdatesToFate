@@ -39,6 +39,7 @@ import { PKEXEC_DECLINED, PKEXEC_UNAVAILABLE, pkexecOutcome } from './platform/p
 import { platform } from './platform/index.js';
 import { censusWords, runningAppsAmong } from './platform/mac-apps.js';
 import { BREW_ENV } from './providers/brew.js';
+import { pacmanLockHeld } from './providers/pacman-parse.js';
 import { LogStore, type ExportMeta, type ExportPackage } from './logstore.js';
 import { getProvider, providers, type Provider, type ProviderRuntime } from './providers/index.js';
 import type { SettingsStore } from './settings.js';
@@ -1065,8 +1066,8 @@ export class Session {
  * has ever created a .lnk. Only the three that run real Windows installers are worth the census.
  */
 // On a Mac the census checks /Applications, which only cask and App Store updates replace.
-// On Linux the census reads the launcher directories, which rpm packages install into.
-const SHORTCUT_WRITING_PROVIDERS = new Set<ProviderId>(['winget', 'chocolatey', 'scoop', 'brew-cask', 'mas', 'dnf', 'flatpak']);
+// On Linux the census reads the launcher directories, which rpm and pacman packages install into.
+const SHORTCUT_WRITING_PROVIDERS = new Set<ProviderId>(['winget', 'chocolatey', 'scoop', 'brew-cask', 'mas', 'dnf', 'pacman', 'flatpak']);
 
 function touchesShortcuts(items: readonly UpdateItem[]): boolean {
   return items.some((item) => SHORTCUT_WRITING_PROVIDERS.has(item.provider));
@@ -1233,6 +1234,10 @@ function classify(provider: ProviderId, result: CommandResult): Verdict {
   }
   // The provider read the transcript and knows the cause; the same command would fail the same way.
   if (result.failureDetail) return { status: 'failed', detail: result.failureDetail, retryable: false };
+  // pacman's database lock (db.lck): another pacman, or an AUR helper, is mid-transaction.
+  if (provider === 'pacman' && pacmanLockHeld(`${result.stderr}\n${result.stdout}\n${result.lines.join('\n')}`)) {
+    return { status: 'failed', detail: 'Another package manager is running.', retryable: true };
+  }
 
   if (result.code !== null && REBOOT_CODES.has(result.code)) {
     return { status: 'success', detail: 'Updated. Windows needs a restart to finish.', restartPending: true };
