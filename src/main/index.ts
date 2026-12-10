@@ -28,9 +28,10 @@ import { fallbackEnv } from './platform/login-env.js';
 import {
   clearResolveCache,
   resolveBinary,
+  quitHeld,
   runCommand,
   uninterruptibleRunning,
-  whenUninterruptibleIdle,
+  whenQuitUnheld,
 } from './exec.js';
 import { LogStore, suggestedLogName } from './logstore.js';
 import { SelfUpdater, type SelfUpdaterDeps } from './self-update.js';
@@ -44,7 +45,14 @@ import {
   startAppImageSwap,
 } from './platform/linux-update.js';
 import { bundleOf, macInstallLocationWritable, startMacSwap } from './platform/mac-update.js';
-import { QuitGuard, SYSTEM_UPDATE_FINISHING } from './quit-guard.js';
+import {
+  FORCE_QUIT_BUTTONS,
+  FORCE_QUIT_DETAIL,
+  FORCE_QUIT_MESSAGE,
+  QUIT_FORCED,
+  QuitGuard,
+  SYSTEM_UPDATE_FINISHING,
+} from './quit-guard.js';
 import { Session } from './session.js';
 import { SettingsStore } from './settings.js';
 
@@ -142,30 +150,62 @@ let session: Session | null = null;
 let settings: SettingsStore | null = null;
 let updater: SelfUpdater | null = null;
 
+/** Bring the main window forward for a notice or a question about a held quit. */
+function showMainWindow(): BrowserWindow | null {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  return mainWindow;
+}
+
 /**
- * Holds a close or quit while a root package transaction is running, then quits once it has exited.
- * With nothing uninterruptible in flight (always, on Windows and macOS) every request goes straight
- * through. See quit-guard.ts.
+ * Holds a close or quit while a root package transaction or an AUR batch is running, then quits once
+ * it has exited; asking again offers "Quit anyway". With nothing holding the quit (always, on Windows
+ * and macOS) every request goes straight through. See quit-guard.ts.
  */
 const quitGuard = new QuitGuard({
-  busy: uninterruptibleRunning,
-  whenIdle: whenUninterruptibleIdle,
+  busy: quitHeld,
+  whenIdle: whenQuitUnheld,
   announce: () => {
     trace('quit: held until the system update finishes');
     session?.log.append(SYSTEM_UPDATE_FINISHING, 'warn');
-    // Nothing else starts behind the transaction; the log says "Finishing the transaction".
-    session?.cancelRun();
+    // Nothing else starts behind a root transaction; the log says "Finishing the transaction". An AUR
+    // batch is not cancelled: Cancel stops the helper, which is what holding the quit avoids. The
+    // quit that follows its exit disposes the session, and that stops the rest of the run.
+    if (uninterruptibleRunning()) session?.cancelRun();
     session?.log.drain();
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      void dialog.showMessageBox(mainWindow, {
+    const window = showMainWindow();
+    if (window) {
+      void dialog.showMessageBox(window, {
         type: 'info',
         title: PRODUCT_NAME,
         message: SYSTEM_UPDATE_FINISHING,
         buttons: ['OK'],
       });
     }
+  },
+  confirmForce: async () => {
+    const options = {
+      type: 'warning' as const,
+      title: PRODUCT_NAME,
+      message: FORCE_QUIT_MESSAGE,
+      detail: FORCE_QUIT_DETAIL,
+      buttons: [...FORCE_QUIT_BUTTONS],
+      defaultId: 0,
+      cancelId: 0,
+    };
+    const window = showMainWindow();
+    const { response } = window
+      ? await dialog.showMessageBox(window, options)
+      : await dialog.showMessageBox(options);
+    return response === 1;
+  },
+  forceQuit: () => {
+    trace('quit: forced while a system update was still running');
+    session?.log.append(QUIT_FORCED, 'warn');
+    session?.log.drain();
+    // Let through by the guard: before-quit disposes the session and the app quits as usual.
+    app.quit();
   },
   quit: () => {
     trace('quit: system update finished, quitting');
@@ -380,7 +420,7 @@ function registerIpc(current: Session, store: SettingsStore): void {
 
   ipcMain.handle(IPC.updateInstall, (): boolean => {
     // Installing exits the app at once, which a running system update must not see.
-    if (uninterruptibleRunning()) {
+    if (quitHeld()) {
       current.log.append('A system update is still finishing. Install the app update once it is done.', 'warn');
       current.log.drain();
       return false;

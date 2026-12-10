@@ -14,7 +14,8 @@
  * time building, and cancelling a build is harmless. The no-kill rule for root transactions (5.3) would
  * apply while one of its pkexec install steps runs, but the app cannot see when that is: Cancel during
  * an install step stops the helper, and the pkexec'd pacman it started, running as root, cannot be
- * signalled by the app and runs to its end.
+ * signalled by the app and runs to its end. Quitting the app is different: it is held until the batch
+ * exits (`holdsQuit`), since a quit would close the pipes the install step writes into.
  *
  * The command lines, parsers and the answerer live in aur-parse.ts.
  */
@@ -151,6 +152,8 @@ async function upgradeAur(items: UpdateItem[], binary: string, rt: ProviderRunti
   const result = await run(rt, binary, aurUpgradeArgs(helper, mode, pkexec, names), {
     timeoutMs: aurBatchTimeoutMs(rt.timeoutMs, items.length),
     extraEnv: AUR_ENV,
+    // The helper starts pkexec install steps of its own, which quitting the app could cut off.
+    holdsQuit: true,
     ...(aurNeedsAnswers(helper, mode) ? { answer: aurAnswer() } : {}),
   });
 

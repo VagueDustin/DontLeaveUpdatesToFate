@@ -38,6 +38,8 @@ export interface RunOptions {
    * must run to its end. The log says why the app is still waiting; see `runCommand`.
    */
   uninterruptible?: boolean;
+  /** Hold a quit of the app until this command exits, while Cancel still stops it; see exec.ts. */
+  holdsQuit?: boolean;
   /** Called once per cancel or timeout that an uninterruptible command outlived, after the log line. */
   onOverrun?: (reason: 'cancel' | 'timeout') => void;
   /** Answer the command's prompts one by one; see `RunOptions.answer` in exec.ts. */
@@ -72,6 +74,7 @@ export async function run(
     extraEnv,
     okCodes,
     uninterruptible,
+    holdsQuit,
     onOverrun,
     answer,
   } = options;
@@ -91,6 +94,7 @@ export async function run(
     onLine: streamLines ? (line, stream) => rt.emitStream(line, stream) : undefined,
     answer,
     uninterruptible,
+    holdsQuit,
     onOverrun: uninterruptible
       ? (reason) => {
           rt.emit(reason === 'cancel' ? FINISHING_TRANSACTION : transactionStillRunning(timeoutMs), 'warn');

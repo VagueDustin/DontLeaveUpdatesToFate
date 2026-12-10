@@ -221,27 +221,35 @@ export function powershellArgs(script: string): string[] {
 // ── running ───────────────────────────────────────────────────────────────────────────────────
 
 /*
-  Uninterruptible commands in flight. A root package transaction writes into pipes whose only reader is
-  this process, so the app must not exit while one runs: the quit guard in index.ts reads this. Only
-  Linux sets `uninterruptible`, so on Windows and macOS the count is always zero.
+  Commands that hold the quit, in flight. A root package transaction writes into pipes whose only
+  reader is this process, so the app must not exit while one runs; an AUR helper batch starts pkexec
+  install steps of its own, which a quit could cut off. The quit guard in index.ts reads this.
+  `uninterruptible` implies holding the quit; `holdsQuit` holds it without changing how Cancel works.
+  Only Linux sets either, so on Windows and macOS both counts are always zero.
 */
+let quitHoldsInFlight = 0;
 let uninterruptibleInFlight = 0;
 let idleWaiters: Array<() => void> = [];
+
+/** True while a command that holds the quit (a root transaction, an AUR batch) has started and not finished. */
+export function quitHeld(): boolean {
+  return quitHoldsInFlight > 0;
+}
+
+/** Resolves once no command holds the quit; at once when none does. */
+export function whenQuitUnheld(): Promise<void> {
+  if (quitHoldsInFlight === 0) return Promise.resolve();
+  return new Promise((resolve) => idleWaiters.push(resolve));
+}
 
 /** True while an uninterruptible command (a root package transaction) has started and not finished. */
 export function uninterruptibleRunning(): boolean {
   return uninterruptibleInFlight > 0;
 }
 
-/** Resolves once no uninterruptible command is running; at once when none is. */
-export function whenUninterruptibleIdle(): Promise<void> {
-  if (uninterruptibleInFlight === 0) return Promise.resolve();
-  return new Promise((resolve) => idleWaiters.push(resolve));
-}
-
-function uninterruptibleEnded(): void {
-  uninterruptibleInFlight = Math.max(0, uninterruptibleInFlight - 1);
-  if (uninterruptibleInFlight > 0) return;
+function quitHoldEnded(): void {
+  quitHoldsInFlight = Math.max(0, quitHoldsInFlight - 1);
+  if (quitHoldsInFlight > 0) return;
   const waiters = idleWaiters;
   idleWaiters = [];
   for (const wake of waiters) wake();
@@ -297,6 +305,12 @@ export interface RunOptions {
   answer?: (tail: string, recent: string[]) => string | null;
   /** Never signal this process: on cancel or timeout, keep waiting and report through onOverrun. */
   uninterruptible?: boolean;
+  /**
+   * Hold a quit of the app until this command exits, as an uninterruptible command does, while Cancel
+   * and the timeout still stop it. For an AUR helper batch, which runs as the user but starts its own
+   * pkexec install steps. `uninterruptible` implies it.
+   */
+  holdsQuit?: boolean;
   onOverrun?: (reason: 'cancel' | 'timeout') => void;
 }
 
@@ -393,6 +407,21 @@ function childEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export async function runCommand(options: RunOptions): Promise<CommandResult> {
+  const { uninterruptible = false, holdsQuit = false } = options;
+  if (!uninterruptible && !holdsQuit) return execute(options);
+
+  // Counted before anything can throw, and released in finally, so no outcome can leak a hold.
+  quitHoldsInFlight++;
+  if (uninterruptible) uninterruptibleInFlight++;
+  try {
+    return await execute(options);
+  } finally {
+    if (uninterruptible) uninterruptibleInFlight = Math.max(0, uninterruptibleInFlight - 1);
+    quitHoldEnded();
+  }
+}
+
+async function execute(options: RunOptions): Promise<CommandResult> {
   const {
     file,
     args,
@@ -451,8 +480,6 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
         cwd,
         env,
       });
-
-  if (uninterruptible) uninterruptibleInFlight++;
 
   if (input !== undefined && child.stdin) {
     // A child that exits before reading raises EPIPE on this write; that is a normal outcome, not an
@@ -640,7 +667,6 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
   });
 
   settled = true;
-  if (uninterruptible) uninterruptibleEnded();
   clearTimeout(timer);
   signal?.removeEventListener('abort', onAbort);
 

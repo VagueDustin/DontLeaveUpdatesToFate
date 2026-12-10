@@ -324,9 +324,15 @@ and the log says "Finishing the transaction, then stopping.": killing a package 
 a system ends up half upgraded. The per-package timeout does not kill it either; the app keeps waiting.
 
 **The app stays open until a system update finishes.** Closing the window or quitting while a root
-transaction runs is held: the log and a notice say "A system update is still finishing. The app will
-close when it is done.", nothing else in the run starts, and the app closes by itself once the
-transaction exits. The transaction's output goes to the app, so quitting under it could stop it midway.
+transaction or an AUR install runs is held: the log and a notice say "A system update is still
+finishing. The app will close when it is done.", and the app closes by itself once the command exits.
+After a root transaction nothing else in the run starts; an AUR batch is left to finish, since stopping
+it is what quitting would do. The transaction's output goes to the app, so quitting under it could stop
+it midway, and the AUR helper runs its own pkexec install steps the same way. In-app Cancel still stops
+an AUR batch. If the update never ends (a password dialog left up, a stuck transaction), quitting again
+asks whether to keep waiting or **Quit anyway**, with the warning "Quitting now can leave the system half
+updated. It is safer to wait."; quitting anyway logs "Quit forced while a system update was still
+running." and closes the app at once.
 
 **On Windows** the app deliberately starts **unelevated**, so scanning your npm globals doesn't need a
 UAC prompt. When a run needs administrator rights, use **Restart as admin** in the window bar.

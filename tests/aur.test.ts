@@ -417,6 +417,8 @@ describe('AUR upgradeMany', () => {
     expect(call.extraEnv?.LC_ALL).toBe('C');
     // A build as the user can be cancelled; nothing here is pkexec's own exit code.
     expect(call.uninterruptible).toBeFalsy();
+    // But the helper starts its own pkexec install steps, so quitting the app waits for the batch.
+    expect(call.holdsQuit).toBe(true);
     expect(call.answer).toBeUndefined();
     expect(result.viaPkexec).toBeFalsy();
     expect(__test.classify('aur', result).status).toBe('success');

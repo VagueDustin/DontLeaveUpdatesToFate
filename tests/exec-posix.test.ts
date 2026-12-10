@@ -12,7 +12,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { clearResolveCache, resolveBinary, runCommand } from '../src/main/exec.js';
+import {
+  clearResolveCache,
+  quitHeld,
+  resolveBinary,
+  runCommand,
+  uninterruptibleRunning,
+  whenQuitUnheld,
+} from '../src/main/exec.js';
 
 const posix = process.platform !== 'win32';
 
@@ -89,6 +96,42 @@ describe.skipIf(!posix)('cancel on POSIX', () => {
     expect(alive(grandchild)).toBe(false);
     await rm(dir, { recursive: true, force: true });
   }, 10_000);
+});
+
+describe.skipIf(!posix)('a command that holds the quit', () => {
+  it('holds a quit while it runs, and is still stopped by cancel', async () => {
+    // An AUR helper batch: quitting waits for it, but Cancel still stops it like any user command.
+    const controller = new AbortController();
+    let heldWhileRunning: boolean | null = null;
+    let uninterruptibleWhileRunning: boolean | null = null;
+    const dir = await mkdtemp(join(tmpdir(), 'dlutf-hold-'));
+    const script = join(dir, 'batch.sh');
+    await writeFile(script, '#!/bin/sh\necho started\nsleep 30\n');
+    await chmod(script, 0o755);
+
+    const startedAt = Date.now();
+    const result = await runCommand({
+      file: '/bin/sh',
+      args: [script],
+      timeoutMs: 20_000,
+      signal: controller.signal,
+      holdsQuit: true,
+      onLine: (line) => {
+        if (line !== 'started') return;
+        heldWhileRunning = quitHeld();
+        uninterruptibleWhileRunning = uninterruptibleRunning();
+        controller.abort();
+      },
+    });
+
+    expect(heldWhileRunning).toBe(true);
+    expect(uninterruptibleWhileRunning).toBe(false);
+    expect(result.cancelled).toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(10_000);
+    expect(quitHeld()).toBe(false);
+    await expect(whenQuitUnheld()).resolves.toBeUndefined();
+    await rm(dir, { recursive: true, force: true });
+  }, 15_000);
 });
 
 describe.skipIf(!posix)('an uninterruptible command whose grandchild keeps the pipes open', () => {
