@@ -30,6 +30,8 @@ import {
 import type { LogLevel } from '../shared/types.js';
 
 export interface SelfUpdaterDeps {
+  /** Which OS's asset to fetch. Defaults to this one; tests set it to exercise another OS's path. */
+  platform?: NodeJS.Platform;
   currentVersion: string;
   channel: UpdateChannel;
   /**
@@ -190,7 +192,7 @@ export class SelfUpdater {
     if (this.state.stage === 'downloading') return this.state;
     if (!this.release) return this.state;
 
-    const asset = assetFor(this.release.assets, this.deps.channel);
+    const asset = assetFor(this.release.assets, this.deps.channel, this.deps.platform ?? process.platform);
     if (!asset) {
       this.patch({ stage: 'error', error: 'That release has no build for this kind of install.' });
       return this.state;
@@ -209,12 +211,18 @@ export class SelfUpdater {
     this.deps.log(`Downloading ${asset.name} (${megabytes(asset.size)}).`, 'system');
 
     try {
+      // A checksums file that could not be fetched is not the same as none published: on Linux the
+      // first means "try again", the second "get it by hand". Elsewhere both just mean "size only".
+      let digestUnreachable = false;
       const digest = await fetchDigest(
         this.release,
         asset,
         this.deps.currentVersion,
         abort.signal,
-      ).catch(() => null);
+      ).catch(() => {
+        digestUnreachable = !abort.signal.aborted;
+        return null;
+      });
 
       /*
         Linux never installs, or tells anyone to install, a file nothing vouches for. The AppImage swap
@@ -224,7 +232,9 @@ export class SelfUpdater {
       */
       if (!digest && isLinuxChannel(this.deps.channel)) {
         const notes = this.state.release?.notesUrl ?? '';
-        const message = `That release published no checksum for ${asset.name}, so it was not downloaded or installed. Get it by hand from ${notes}`;
+        const message = digestUnreachable
+          ? `The checksum for ${asset.name} could not be fetched, so it was not downloaded or installed. Check the connection and try again.`
+          : `That release published no checksum for ${asset.name}, so it was not downloaded or installed. Get it by hand from ${notes}`;
         this.deps.log(message, 'error');
         this.patch({ stage: 'error', error: message, received: 0, total: 0 });
         return this.state;

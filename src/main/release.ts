@@ -280,7 +280,7 @@ export async function fetchLatestRelease(
   return release;
 }
 
-/** Fetch and parse the release's checksums file. Returns null when the release has none. */
+/** Fetch and parse the release's checksums file. Null when it publishes none, or none for this asset; throws when it could not be fetched. */
 export async function fetchDigest(
   release: Release,
   asset: Asset,
@@ -292,7 +292,8 @@ export async function fetchDigest(
   if (!sums) return null;
 
   const response = await fetchWithTimeout(sums.url, { headers: headers(currentVersion), signal }, timeoutMs);
-  if (!response.ok) return null;
+  // Published but not served is a failure to fetch, not an absence; the caller tells the two apart.
+  if (!response.ok) throw new UpdateError(`The checksums file could not be fetched (HTTP ${response.status}).`);
   return digestFor(await response.text(), asset.name);
 }
 

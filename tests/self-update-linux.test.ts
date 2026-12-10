@@ -373,7 +373,9 @@ describe.skipIf(!linux)('swap-appimage.sh', () => {
 });
 
 describe('SelfUpdater on Linux', () => {
+  // Injected, so these run the Linux path on the Windows and macOS runners too.
   const base = {
+    platform: 'linux' as const,
     currentVersion: '1.8.1',
     workDir: tmpdir(),
     log: () => undefined,
@@ -387,6 +389,7 @@ describe('SelfUpdater on Linux', () => {
     file: string,
     publishSums: boolean,
     fn: (dir: string) => Promise<void>,
+    sumsUnreachable = false,
   ): Promise<void> => {
     const dir = mkdtempSync(join(tmpdir(), 'dlutf-pkg-'));
     const release = {
@@ -403,7 +406,10 @@ describe('SelfUpdater on Linux', () => {
     globalThis.fetch = (async (url: string | URL | Request) => {
       const u = String(url);
       if (u.includes('/releases/latest')) return Response.json(release);
-      if (u.endsWith('.txt')) return new Response(`${digest}  ${file}\n`);
+      if (u.endsWith('.txt')) {
+        if (sumsUnreachable) throw new TypeError('fetch failed');
+        return new Response(`${digest}  ${file}\n`);
+      }
       return new Response(body, { headers: { 'content-length': String(body.length) } });
     }) as typeof fetch;
     try {
@@ -481,7 +487,9 @@ describe('SelfUpdater on Linux', () => {
 
       expect(state.stage).toBe('ready');
       expect(state.verified).toBe(true);
-      expect(state.installCommand).toBe(`${command} ${join(dir, file)}`);
+      // Built the same way the product builds it: a Windows temp path has backslashes, which get quoted.
+      expect(state.installCommand).toBe(installCommandFor(channel, join(dir, file)));
+      expect(state.installCommand!.startsWith(`${command} `)).toBe(true);
       expect(updater.install()).toBe(false);
       expect(swapped).toBe(false);
     });
@@ -513,5 +521,37 @@ describe('SelfUpdater on Linux', () => {
       expect(updater.install()).toBe(false);
       expect(swapped).toBe(false);
     });
+  });
+
+  it.each([
+    ['rpm', 'DontLeaveUpdatesToFate-1.9.0-x86_64.rpm'],
+    ['appimage', appImageFile],
+  ] as const)('on %s, says the checksum could not be fetched when the network failed, not that none was published', async (channel, file) => {
+    await withRelease(
+      file,
+      true,
+      async (dir) => {
+        let swapped = false;
+        const updater = new SelfUpdater({
+          ...base,
+          downloadDir: dir,
+          channel,
+          targetExe: '/opt/a.AppImage',
+          linux: { helper: '/x/swap-appimage.sh', blocked: null, swap: () => (swapped = true) },
+        });
+        await updater.check();
+        const state = await updater.download();
+
+        expect(state.stage).toBe('error');
+        expect(state.error).toMatch(/could not be fetched/i);
+        expect(state.error).toMatch(/try again/i);
+        expect(state.error).not.toMatch(/published no checksum/i);
+        expect(state.installCommand).toBeNull();
+        expect(existsSync(join(dir, file))).toBe(false);
+        expect(updater.install()).toBe(false);
+        expect(swapped).toBe(false);
+      },
+      true,
+    );
   });
 });

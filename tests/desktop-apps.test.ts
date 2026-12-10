@@ -57,7 +57,8 @@ describe('parseDesktopEntry', () => {
   });
 });
 
-describe('takeDesktopCensusIn', () => {
+// The census reads executable bits and absolute POSIX paths; Windows has neither, and its own census.
+describe.skipIf(process.platform === 'win32')('takeDesktopCensusIn', () => {
   it('marks an entry unhealthy when its program is gone, and diffBrokenShortcuts names exactly it', async () => {
     const apps = await temp();
     const bin = await temp();

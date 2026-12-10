@@ -288,7 +288,8 @@ describe('probePacman (Review Focus 4)', () => {
   });
 });
 
-describe('preparePrivateDbDir', () => {
+// POSIX modes, uids and symlinks: none of it means the same on Windows, where pacman never runs.
+describe.skipIf(process.platform === 'win32')('preparePrivateDbDir', () => {
   let base: string;
   beforeEach(async () => {
     base = await mkdtemp(join(tmpdir(), 'fate-pacman-test-'));
