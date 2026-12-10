@@ -112,6 +112,7 @@ export const settingsStore = new Store<AppSettings>({
   verifyShortcuts: true,
   includeSelfUpdatingApps: false,
   checkForUpdates: true,
+  signingKeys: 'refuse',
 });
 export const elevationStore = new Store<ElevationState>({
   // Until the main process answers, guess from the user agent so a Mac or Linux box never flashes a Windows-only notice.

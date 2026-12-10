@@ -1003,7 +1003,10 @@ export class Session {
       emit: (text: string, level: LogLevel) => {
         this.log.append(text, level, context);
       },
-      options: { includeSelfUpdatingApps: this.settings.value.includeSelfUpdatingApps },
+      options: {
+        includeSelfUpdatingApps: this.settings.value.includeSelfUpdatingApps,
+        signingKeys: this.settings.value.signingKeys,
+      },
       emitStream: (text: string, stream: StreamName) => {
         // The stream chooses the default level; the line's content can override it. See classifyStderr.
         this.log.append(text, stream === 'stderr' ? classifyStderr(text) : 'stdout', context);

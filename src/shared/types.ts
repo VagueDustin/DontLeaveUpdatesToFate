@@ -263,7 +263,15 @@ export interface AppSettings {
   verifyShortcuts: boolean;
   /** macOS: also offer Homebrew apps that update themselves (`brew outdated --greedy`). */
   includeSelfUpdatingApps: boolean;
+  /**
+   * Linux: what to do when an update needs a repository signing key the system has not accepted.
+   * `refuse` (the default) never accepts one and names the key instead; `accept` accepts keys offered
+   * by repositories already configured, and logs each at warning level. A scan never imports a key.
+   */
+  signingKeys: SigningKeyPolicy;
 }
+
+export type SigningKeyPolicy = 'refuse' | 'accept';
 
 /**
  * Which artifact this copy of the app is, and therefore which one it should update to.

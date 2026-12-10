@@ -356,7 +356,7 @@ describe('an uninterruptible command', () => {
       timeoutMs: 150,
       emit: (text) => void emitted.push(text),
       emitStream: (text) => void emitted.push(text),
-      options: { includeSelfUpdatingApps: false },
+      options: { includeSelfUpdatingApps: false, signingKeys: 'refuse' },
     };
     const overruns: string[] = [];
     const outcome = await run(rt, process.execPath, [transaction], {

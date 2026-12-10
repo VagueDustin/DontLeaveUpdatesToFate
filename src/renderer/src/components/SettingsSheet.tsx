@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, type JSX } from 'react';
 import { LICENCE, LICENCE_URL, SOURCE_URL } from '@shared/brand';
-import type { ProviderInfo, UpdateChannel } from '@shared/types';
+import type { ProviderInfo, SigningKeyPolicy, UpdateChannel } from '@shared/types';
 import { Icon } from './Icon.js';
 import { useNumberField } from '../hooks/useNumberField.js';
 import { useSpecular } from '../hooks/useSpecular.js';
@@ -59,6 +59,12 @@ function providerHint(info: ProviderInfo): string {
   if (!info.available) return info.unavailableDetail ?? 'Not available on this system.';
   return info.blurb;
 }
+
+/** The Linux signing-key policy, strict first because it is the default. */
+const SIGNING_KEY_CHOICES: { value: SigningKeyPolicy; label: string }[] = [
+  { value: 'refuse', label: 'Stop and tell me' },
+  { value: 'accept', label: 'Accept and log' },
+];
 
 /** What this build can do about an update, in one clause. */
 function describeChannel(channel: UpdateChannel): string {
@@ -229,6 +235,28 @@ export function SettingsSheet({ leaving = false }: { leaving?: boolean }): JSX.E
                 onChange={(event) => void patchSettings({ includeSelfUpdatingApps: event.target.checked })}
                 aria-label="Include apps that update themselves"
               />
+            </Field>
+          )}
+
+          {os === 'linux' && (
+            <Field
+              name="New signing keys"
+              hint="A signing key proves who published a package. Accepting one means trusting that publisher from now on."
+            >
+              <div className="vd-segmented" role="radiogroup" aria-label="New signing keys">
+                {SIGNING_KEY_CHOICES.map((choice) => (
+                  <button
+                    key={choice.value}
+                    type="button"
+                    className="vd-segment"
+                    role="radio"
+                    aria-checked={settings.signingKeys === choice.value}
+                    onClick={() => void patchSettings({ signingKeys: choice.value })}
+                  >
+                    {choice.label}
+                  </button>
+                ))}
+              </div>
             </Field>
           )}
 

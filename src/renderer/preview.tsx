@@ -428,6 +428,7 @@ settingsStore.set({
   verifyShortcuts: true,
   includeSelfUpdatingApps: false,
   checkForUpdates: true,
+  signingKeys: 'refuse',
 });
 
 // Exposed for the screenshot harness only, so a stage that the stub bridge cannot reach can still be

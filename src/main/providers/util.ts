@@ -40,6 +40,8 @@ export interface RunOptions {
   uninterruptible?: boolean;
   /** Called once per cancel or timeout that an uninterruptible command outlived, after the log line. */
   onOverrun?: (reason: 'cancel' | 'timeout') => void;
+  /** Answer the command's prompts one by one; see `RunOptions.answer` in exec.ts. */
+  answer?: (tail: string, recent: string[]) => string | null;
 }
 
 /** What the log says when Cancel arrives during a transaction that is never interrupted. */
@@ -71,6 +73,7 @@ export async function run(
     okCodes,
     uninterruptible,
     onOverrun,
+    answer,
   } = options;
 
   // Echo the command before running it, so an exported log reads as a transcript someone could
@@ -86,6 +89,7 @@ export async function run(
     signal: rt.signal,
     extraEnv,
     onLine: streamLines ? (line, stream) => rt.emitStream(line, stream) : undefined,
+    answer,
     uninterruptible,
     onOverrun: uninterruptible
       ? (reason) => {
