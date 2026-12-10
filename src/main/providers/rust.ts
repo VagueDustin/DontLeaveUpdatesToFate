@@ -35,13 +35,27 @@ export function cargoHome(binary: string | null): string {
   return join(homeDir(), '.cargo');
 }
 
+/** True on Linux when the binary is the distro's (under /usr), not one the user installed. */
+function fromDistro(binary: string): boolean {
+  return platform.id === 'linux' && isDistroPath(binary);
+}
+
 /**
- * On Linux, a rustup or cargo the distro installed (under /usr) is the distro's to update, so every row
- * it reports is held back with the manager's name. Null when the binary is the user's own.
+ * On Linux, a rustup the distro installed (under /usr) is the distro's to update, so its self-update
+ * row is held back with the manager's name. Null when the binary is the user's own. Its toolchains are
+ * not held: they live in ~/.rustup, which no distro package manager ever touches.
  */
 async function distroOwner(binary: string): Promise<string | null> {
-  if (platform.id !== 'linux' || !isDistroPath(binary)) return null;
+  if (!fromDistro(binary)) return null;
   return managedByWording(await systemManager());
+}
+
+/**
+ * Where `cargo install` put the crates. A distro's cargo under /usr still installs into ~/.cargo (or
+ * CARGO_HOME), so walking up from its binary would wrongly land on /usr.
+ */
+function crateHome(binary: string): string {
+  return cargoHome(fromDistro(binary) ? null : binary);
 }
 
 // ── rustup ────────────────────────────────────────────────────────────────────────────────────
@@ -114,6 +128,7 @@ export const rustupProvider: Provider = {
     const owner = await distroOwner(info.binary);
 
     for (const row of parseRustupCheck(result.lines)) {
+      const held = row.id === 'rustup' ? owner : null;
       // The `rustup` row is the installer updating itself, which lives in the cargo bin directory
       // alongside every shim; a toolchain row is a directory under the rustup home.
       const location =
@@ -126,8 +141,8 @@ export const rustupProvider: Provider = {
         id: row.id,
         current: row.current,
         available: row.available,
-        source: owner ?? (row.id === 'rustup' ? 'installer' : 'toolchain'),
-        pinned: owner !== null,
+        source: held ?? (row.id === 'rustup' ? 'installer' : 'toolchain'),
+        pinned: held !== null,
         location,
       });
       if (item) items.push(item);
@@ -202,9 +217,10 @@ export const cargoProvider: Provider = {
 
     const result = await run(rt, info.binary, ['install-update', '--list']);
     const items: UpdateItem[] = [];
-    const owner = await distroOwner(info.binary);
+    // Nothing is held, whoever installed cargo itself: `cargo install-update` lists only crates that
+    // cargo installed, and no distro package manager updates those.
     // Everything `cargo install` produces is a binary in one directory, so it is resolved once.
-    const bin = await firstExisting([join(cargoHome(info.binary), 'bin')]);
+    const bin = await firstExisting([join(crateHome(info.binary), 'bin')]);
 
     for (const table of parseTables(result.lines, { labels: CARGO_HEADERS })) {
       for (const cells of table.rows) {
@@ -218,8 +234,8 @@ export const cargoProvider: Provider = {
           // cargo-update prefixes versions with "v".
           current: (installed ?? '').replace(/^v/, ''),
           available: latest.replace(/^v/, ''),
-          source: owner ?? 'crates.io',
-          pinned: owner !== null,
+          source: 'crates.io',
+          pinned: false,
           location: bin,
         });
         if (item) items.push(item);

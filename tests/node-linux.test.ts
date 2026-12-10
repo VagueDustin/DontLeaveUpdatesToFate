@@ -9,13 +9,13 @@
  * bit removed.
  */
 
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CommandResult, RunOptions } from '../src/main/exec.js';
+import { assertSafeArg, clearResolveCache, type CommandResult, type RunOptions } from '../src/main/exec.js';
 import type { ProviderInfo, UpdateItem } from '../src/shared/types.js';
 import type { ProviderRuntime } from '../src/main/providers/types.js';
 
@@ -156,12 +156,17 @@ describe.skipIf(process.platform === 'win32' || (process.getuid?.() ?? 1) === 0)
     });
   }
 
+  const savedPath = process.env.PATH;
+
   beforeEach(async () => {
     calls.length = 0;
     runCommandMock.mockReset();
     dir = await mkdtemp(join(tmpdir(), 'dlutf-npm-'));
   });
   afterEach(async () => {
+    process.env.PATH = savedPath;
+    clearResolveCache();
+    await chmod(join(dir, 'locked', 'lib', 'node_modules'), 0o755).catch(() => undefined);
     await chmod(join(dir, 'locked'), 0o755).catch(() => undefined);
     await rm(dir, { recursive: true, force: true });
   });
@@ -184,18 +189,50 @@ describe.skipIf(process.platform === 'win32' || (process.getuid?.() ?? 1) === 0)
     expect(calls.find((c) => c.args.includes('install'))!.file).toBe(NPM);
   });
 
-  it('goes through pkexec, uninterruptible, with the absolute npm and the prefix, when the prefix is not writable', async () => {
+  /** A locked prefix, and a `node` on PATH in `nodeDir`, as `/usr/bin/env node` would find it. */
+  async function lockedPrefixWithNodeIn(nodeDir: string): Promise<string> {
     const locked = join(dir, 'locked');
     await mkdir(join(locked, 'lib', 'node_modules'), { recursive: true });
     await chmod(join(locked, 'lib', 'node_modules'), 0o555);
+    await mkdir(nodeDir, { recursive: true });
+    await writeFile(join(nodeDir, 'node'), '#!/bin/sh\n', { mode: 0o755 });
+    process.env.PATH = nodeDir;
+    clearResolveCache();
     stub(locked);
+    return locked;
+  }
+
+  it('goes through pkexec, uninterruptible, running npm under env with node on PATH, when the prefix is not writable', async () => {
+    // pkexec resets PATH, and npm is `#!/usr/bin/env node`: without node's folder on PATH, env exits 127.
+    const nodeDir = join(dir, 'node home', 'bin');
+    const locked = await lockedPrefixWithNodeIn(nodeDir);
     const result = await npmProvider.upgrade(item('typescript'), infoFor('npm', NPM), rt);
     const install = calls.find((c) => c.file === '/usr/bin/pkexec')!;
-    expect(install.file).toBe('/usr/bin/pkexec');
+    expect(install.args).toEqual([
+      '/usr/bin/env',
+      `PATH=${nodeDir}:/usr/sbin:/usr/bin:/sbin:/bin`,
+      NPM,
+      'install',
+      '--global',
+      '--prefix',
+      locked,
+      'typescript@latest',
+    ]);
+    for (const arg of install.args) expect(() => assertSafeArg(arg, 'linux')).not.toThrow();
+    expect(install.uninterruptible).toBe(true);
+    expect(result.viaPkexec).toBe(true);
+  });
+
+  it('falls back to running npm directly, and says so, when node\'s folder cannot be passed safely', async () => {
+    const said: string[] = [];
+    const nodeDir = join(dir, 'node,odd', 'bin');
+    const locked = await lockedPrefixWithNodeIn(nodeDir);
+    const result = await npmProvider.upgrade(item('typescript'), infoFor('npm', NPM), { ...rt, emit: (text) => void said.push(text) });
+    const install = calls.find((c) => c.file === '/usr/bin/pkexec')!;
     expect(install.args).toEqual([NPM, 'install', '--global', '--prefix', locked, 'typescript@latest']);
     expect(install.uninterruptible).toBe(true);
     expect(result.viaPkexec).toBe(true);
-    await chmod(join(locked, 'lib', 'node_modules'), 0o755);
+    expect(said.some((line) => /PATH/.test(line) && line.includes(nodeDir))).toBe(true);
   });
 });
 
@@ -208,11 +245,16 @@ describe('cargo and rustup', () => {
     managerMock.mockResolvedValue('dnf');
   });
 
-  it('holds a rustup that lives under /usr as Managed by dnf', async () => {
-    runCommandMock.mockResolvedValue(commandResult({ stdout: RUSTUP_CHECK, lines: RUSTUP_CHECK.split('\n') }));
+  /** The fixture plus a rustup self-update row, in the same `<name> - update available: a -> b` format. */
+  const WITH_SELF_UPDATE = [...RUSTUP_CHECK.split('\n'), 'rustup - update available: 1.28.2 -> 1.29.0'];
+
+  it('holds only the self-update row of a rustup under /usr, and offers its toolchains', async () => {
+    runCommandMock.mockResolvedValue(commandResult({ stdout: WITH_SELF_UPDATE.join('\n'), lines: WITH_SELF_UPDATE }));
     const items = await rustupProvider.scan(infoFor('rustup', '/usr/bin/rustup'), rt);
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ pinned: true, source: 'Managed by dnf' });
+    expect(items).toHaveLength(2);
+    // Toolchains live in ~/.rustup, which no distro package manager ever updates.
+    expect(items.find((i) => i.id !== 'rustup')).toMatchObject({ pinned: false, source: 'toolchain' });
+    expect(items.find((i) => i.id === 'rustup')).toMatchObject({ pinned: true, source: 'Managed by dnf' });
   });
 
   it('offers a rustup in ~/.cargo/bin as before', async () => {
@@ -221,23 +263,38 @@ describe('cargo and rustup', () => {
     expect(items[0]).toMatchObject({ pinned: false, source: 'toolchain' });
   });
 
-  it('holds what a cargo under /usr reports, and offers what a cargo of the user’s own reports', async () => {
+  it('offers what a cargo under /usr reports, with the crates where cargo install put them, in ~/.cargo', async () => {
     // No cargo-update on the development machine to capture: the table is written to match its columns.
     const table = [
       'Package   Installed  Latest   Needs update',
       'ripgrep   v14.0.0    v14.1.0  Yes',
     ];
     runCommandMock.mockResolvedValue(commandResult({ stdout: table.join('\n'), lines: table }));
-    const distro = await cargoProvider.scan(infoFor('cargo', '/usr/bin/cargo'), rt);
-    expect(distro[0]).toMatchObject({ id: 'ripgrep', pinned: true, source: 'Managed by dnf' });
-    const own = await cargoProvider.scan(infoFor('cargo', '/home/dev/.cargo/bin/cargo'), rt);
-    expect(own[0]).toMatchObject({ id: 'ripgrep', pinned: false, source: 'crates.io' });
+    const home = await mkdtemp(join(tmpdir(), 'dlutf-cargo-home-'));
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CARGO_HOME: process.env.CARGO_HOME };
+    try {
+      await mkdir(join(home, '.cargo', 'bin'), { recursive: true });
+      process.env.HOME = home;
+      process.env.USERPROFILE = home;
+      delete process.env.CARGO_HOME;
+      // cargo install-update lists only crates cargo installed, and no distro manager updates those.
+      const distro = await cargoProvider.scan(infoFor('cargo', '/usr/bin/cargo'), rt);
+      expect(distro[0]).toMatchObject({ id: 'ripgrep', pinned: false, source: 'crates.io', location: join(home, '.cargo', 'bin') });
+      const own = await cargoProvider.scan(infoFor('cargo', '/home/dev/.cargo/bin/cargo'), rt);
+      expect(own[0]).toMatchObject({ id: 'ripgrep', pinned: false, source: 'crates.io' });
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it('says pacman when pacman owns /usr', async () => {
     managerMock.mockResolvedValue('pacman');
-    runCommandMock.mockResolvedValue(commandResult({ stdout: RUSTUP_CHECK, lines: RUSTUP_CHECK.split('\n') }));
+    runCommandMock.mockResolvedValue(commandResult({ stdout: WITH_SELF_UPDATE.join('\n'), lines: WITH_SELF_UPDATE }));
     const items = await rustupProvider.scan(infoFor('rustup', '/usr/bin/rustup'), rt);
-    expect(items[0]!.source).toBe('Managed by pacman');
+    expect(items.find((i) => i.id === 'rustup')!.source).toBe('Managed by pacman');
   });
 });

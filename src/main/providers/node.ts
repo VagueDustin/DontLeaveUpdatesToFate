@@ -14,7 +14,7 @@
 import { access, constants } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { ProviderId, UpdateItem } from '../../shared/types.js';
-import type { CommandResult } from '../exec.js';
+import { assertSafeArg, type CommandResult } from '../exec.js';
 import { isAbsolutePath, safeJoin } from '../paths.js';
 import { managedByWording, systemManager } from '../platform/distro.js';
 import { platform } from '../platform/index.js';
@@ -109,7 +109,7 @@ async function writableDir(dir: string): Promise<boolean> {
  *
  * Writable (nvm, a prefix in the home folder): the command is unchanged. Not writable (`/usr/local`):
  * root runs it, with the prefix spelled out because root reads no `~/.npmrc` of the user's and would
- * otherwise pick its own. Windows relaunches the whole app elevated and macOS has its own path, so
+ * otherwise pick its own, and with node's folder on PATH (see `rootPathFor`). Windows relaunches the whole app elevated and macOS has its own path, so
  * neither is touched.
  */
 async function installGlobal(item: UpdateItem, binary: string, rt: ProviderRuntime): Promise<CommandResult> {
@@ -124,9 +124,42 @@ async function installGlobal(item: UpdateItem, binary: string, rt: ProviderRunti
 
   const elevation = platform.elevation;
   if (elevation.kind !== 'polkit' || !(await elevation.available())) throw new Error(PKEXEC_UNAVAILABLE);
-  const wrapped = elevation.wrap(binary, ['install', '--global', '--prefix', prefix, `${item.id}@latest`]);
+  const npmArgs = ['install', '--global', '--prefix', prefix, `${item.id}@latest`];
+  const path = await rootPathFor(rt);
+  const wrapped = path
+    ? elevation.wrap(ENV, [`PATH=${path}`, binary, ...npmArgs])
+    : elevation.wrap(binary, npmArgs);
   const ran = await run(rt, wrapped.file, wrapped.args, { uninterruptible: true });
   return { ...ran, viaPkexec: true };
+}
+
+const ENV = '/usr/bin/env';
+const ROOT_PATH_TAIL = '/usr/sbin:/usr/bin:/sbin:/bin';
+
+/**
+ * The PATH npm needs when root runs it. pkexec resets PATH, and npm starts with `#!/usr/bin/env node`,
+ * so with Node in /usr/local/bin (or anywhere off pkexec's own PATH) env cannot find node and exits 127,
+ * which reads as "no password dialog". So the command runs as `env PATH=<node's folder>:... npm ...`.
+ * Null, with a log line, when node is not found or its folder holds a character no argument may carry;
+ * npm then runs as it did before, which works whenever node is on pkexec's PATH anyway.
+ */
+async function rootPathFor(rt: ProviderRuntime): Promise<string | null> {
+  const node = await locate('node');
+  if (!node) {
+    rt.emit('node was not found on PATH, so npm runs as root with the system PATH only.', 'warn');
+    return null;
+  }
+  const path = `${dirname(node)}:${ROOT_PATH_TAIL}`;
+  try {
+    assertSafeArg(`PATH=${path}`);
+  } catch {
+    rt.emit(
+      `The folder node is in (${dirname(node)}) cannot be passed on as PATH, so npm runs as root with the system PATH only.`,
+      'warn',
+    );
+    return null;
+  }
+  return path;
 }
 
 async function probeNodeManager(command: string, timeoutMs: number): Promise<ProbeResult> {
