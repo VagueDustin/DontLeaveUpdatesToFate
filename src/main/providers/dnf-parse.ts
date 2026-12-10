@@ -16,9 +16,12 @@ export const DNF_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C' };
 /**
  * The upgrade, without `-y`: dnf asks its questions and `dnfAnswer` answers them one by one, so a
  * signing key is never accepted by a blanket yes.
+ *
+ * `assumeyes=True` in /etc/dnf/dnf.conf would answer every question yes before `dnfAnswer` saw it,
+ * keys included, so the upgrade turns it off for itself.
  */
 export function dnfUpgradeArgs(ids: string[]): string[] {
-  return ['upgrade', ...ids];
+  return ['upgrade', '--setopt=assumeyes=False', ...ids];
 }
 
 export interface DnfPackageRow {

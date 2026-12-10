@@ -13,7 +13,7 @@
 
 import { readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, normalize, sep } from 'node:path';
+import { dirname, join, normalize, sep } from 'node:path';
 import type { ProviderEnvironment, UpdateItem } from '../../shared/types.js';
 import type { CommandResult } from '../exec.js';
 import { runCommand, type CommandResult as Result } from '../exec.js';
@@ -382,11 +382,21 @@ export function linuxPipHold(input: {
  * The distro path of a Linux interpreter, or null when it is not the distro's. Its PATH entry is not
  * enough: /usr/local/bin/python3 can be a link to /usr/bin/python3.13, which is still the distro's
  * Python. So the real path is checked as well, and whichever is under /usr is returned.
+ *
+ * A virtual environment's `bin/python` is also a link to the distro's Python, but its packages are the
+ * environment's own. PEP 405 puts `pyvenv.cfg` beside the interpreter or one folder up, so a link with
+ * that file next to it is the user's, not the distro's.
  */
 async function distroInterpreter(path: string, real?: string): Promise<string | null> {
   if (isDistroPath(path)) return path;
+  if (await isVirtualEnvInterpreter(path)) return null;
   const resolved = real ?? (await realpath(path).catch(() => path));
   return isDistroPath(resolved) ? resolved : null;
+}
+
+async function isVirtualEnvInterpreter(path: string): Promise<boolean> {
+  const bin = dirname(path);
+  return (await pathExists(join(bin, 'pyvenv.cfg'))) || (await pathExists(join(dirname(bin), 'pyvenv.cfg')));
 }
 
 function windowsEnvironmentLabel(candidate: { tag: string; path: string }): string {

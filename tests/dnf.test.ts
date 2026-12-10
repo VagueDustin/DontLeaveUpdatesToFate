@@ -434,7 +434,8 @@ describe('dnf upgradeMany', () => {
 
     const upgrade = calls[0]!;
     expect(upgrade.file).toBe('/usr/bin/pkexec');
-    expect(upgrade.args).toEqual(['/usr/bin/dnf5', 'upgrade', 'curl', 'pcre2.i686']);
+    // assumeyes=True in dnf.conf would otherwise accept a signing key before dnfAnswer is asked.
+    expect(upgrade.args).toEqual(['/usr/bin/dnf5', 'upgrade', '--setopt=assumeyes=False', 'curl', 'pcre2.i686']);
     expect(upgrade.args).not.toContain('-y');
     expect(upgrade.extraEnv?.LC_ALL).toBe('C');
     expect(upgrade.uninterruptible).toBe(true);

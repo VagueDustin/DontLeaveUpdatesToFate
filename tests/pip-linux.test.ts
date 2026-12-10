@@ -305,6 +305,24 @@ describe.skipIf(process.platform === 'win32')('pip scan and upgrade on a distro 
     expect(calls.some((c) => c.args.includes('install'))).toBe(false);
   });
 
+  it('does not mistake a virtual environment for the distro Python, though its python links there', async () => {
+    managerMock.mockResolvedValue('dnf');
+    // python -m venv: bin/python3 -> /usr/bin/python3.N, with pyvenv.cfg one folder up.
+    const venv = join(stdlib, 'venv');
+    await mkdir(join(venv, 'bin'), { recursive: true });
+    await writeFile(join(venv, 'pyvenv.cfg'), 'home = /usr/bin\ninclude-system-site-packages = false\n');
+    const linked = join(venv, 'bin', 'python3');
+    await symlink('/usr/bin/env', linked);
+    const venvInfo: ProviderInfo = {
+      ...info,
+      binary: linked,
+      environments: [{ id: 'venv', label: 'Python 3.15 · venv', path: linked, managedBy: null }],
+    };
+    const items = await pipProvider.scan(venvInfo, rt);
+    expect(items.length).toBeGreaterThan(0);
+    for (const item of items) expect(item.pinned).toBe(false);
+  });
+
   it('a uv-managed Python behaves as on macOS: listed whole, pinned as Managed by uv, never upgraded', async () => {
     const uvPython = '/home/dev/.local/share/uv/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12';
     const uvInfo: ProviderInfo = {
