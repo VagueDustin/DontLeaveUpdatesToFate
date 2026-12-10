@@ -307,7 +307,16 @@ export type SigningKeyPolicy = 'refuse' | 'accept';
  * nothing in this app can replace it; Windows owns that. Every update affordance is withdrawn on
  * that channel and the UI says so rather than offering a button that cannot work.
  */
-export type UpdateChannel = 'installed' | 'portable' | 'dev' | 'store';
+export type UpdateChannel =
+  | 'installed'
+  | 'portable'
+  | 'dev'
+  | 'store'
+  // Linux: an AppImage replaces itself; an rpm or Arch package is owned by the system's package
+  // manager, so this app downloads it and shows the command that installs it.
+  | 'appimage'
+  | 'rpm'
+  | 'pacman';
 
 export type UpdateStage =
   | 'idle'
@@ -347,8 +356,10 @@ export interface UpdateState {
   /** When the last check completed, epoch ms. Null if none has. */
   checkedAt: number | null;
   error: string | null;
-  /** macOS: why this copy cannot update itself (run from the dmg, or a folder it cannot write). */
+  /** macOS and Linux: why this copy cannot update itself (run from the dmg, or a folder it cannot write). */
   blocked: string | null;
+  /** Linux rpm and Arch copies: the command that installs the verified download. Null otherwise. */
+  installCommand: string | null;
 }
 
 export interface ElevationState {

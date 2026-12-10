@@ -29,6 +29,13 @@ import { clearResolveCache } from './exec.js';
 import { LogStore, suggestedLogName } from './logstore.js';
 import { SelfUpdater, type SelfUpdaterDeps } from './self-update.js';
 import { macResource } from './platform/mac.js';
+import {
+  appImageLocationWritable,
+  linuxChannel,
+  linuxResource,
+  packageOwnerOf,
+  startAppImageSwap,
+} from './platform/linux-update.js';
 import { bundleOf, macInstallLocationWritable, startMacSwap } from './platform/mac-update.js';
 import { Session } from './session.js';
 import { SettingsStore } from './settings.js';
@@ -62,8 +69,13 @@ const IS_STORE =
  * responsible instead. `store` is checked BEFORE portable because the two are not exclusive, an
  * MSIX can carry the portable executable and would otherwise be misread as one.
  */
-function updateChannel(): UpdateChannel {
+async function updateChannel(): Promise<UpdateChannel> {
   if (!app.isPackaged) return 'dev';
+  // Linux: an AppImage announces itself; otherwise ask which package manager owns this executable.
+  // Neither means it was unpacked by hand, which is treated like a development run.
+  if (platform.id === 'linux') {
+    return linuxChannel(process.env, process.env.APPIMAGE ? null : await packageOwnerOf(app.getPath('exe')));
+  }
   if (IS_STORE) return 'store';
   return IS_PORTABLE ? 'portable' : 'installed';
 }
@@ -77,7 +89,7 @@ function updateChannel(): UpdateChannel {
  */
 /** The Mac updater's helper, and whether this copy can replace itself where it sits. */
 async function macUpdateDeps(): Promise<SelfUpdaterDeps['mac']> {
-  const bundle = updateTarget();
+  const bundle = updateTarget('installed');
   const writable = bundle ? await macInstallLocationWritable(bundle) : true;
   return {
     helper: macResource('swap-app.sh'),
@@ -86,12 +98,23 @@ async function macUpdateDeps(): Promise<SelfUpdaterDeps['mac']> {
   };
 }
 
-function updateTarget(): string | null {
+/** The Linux AppImage updater's helper, and whether this copy can replace itself where it sits. */
+async function linuxUpdateDeps(target: string | null): Promise<SelfUpdaterDeps['linux']> {
+  const writable = target ? await appImageLocationWritable(target) : true;
+  return {
+    helper: linuxResource('swap-appimage.sh', app.isPackaged, process.resourcesPath, app.getAppPath()),
+    blocked: writable ? null : 'Move the AppImage to a folder you can write to, to update it here.',
+    swap: startAppImageSwap,
+  };
+}
+
+function updateTarget(channel: UpdateChannel): string | null {
   if (!app.isPackaged) return null;
   // macOS replaces the whole .app bundle, not the executable inside it.
   if (platform.id === 'mac') return bundleOf(app.getPath('exe'));
-  // Linux has no self-update yet; an installed binary is replaced by the package manager, not by us.
-  if (platform.id === 'linux') return null;
+  // Linux: an AppImage replaces its own file. An rpm or Arch copy is replaced by its package manager,
+  // not by us, and a copy unpacked by hand has nothing to replace.
+  if (platform.id === 'linux') return channel === 'appimage' ? (process.env.APPIMAGE ?? null) : null;
   return IS_PORTABLE ? (process.env.PORTABLE_EXECUTABLE_FILE ?? null) : app.getPath('exe');
 }
 
@@ -427,19 +450,22 @@ async function bootstrap(): Promise<void> {
     onProviders: (list) => push('providers:update', list),
   });
 
+  const channel = await updateChannel();
+  const target = updateTarget(channel);
   updater = new SelfUpdater({
     currentVersion: app.getVersion(),
-    channel: updateChannel(),
+    channel,
     // See SelfUpdaterDeps: the asset has to live somewhere Windows will run it from.
     downloadDir: app.getPath('downloads'),
     workDir: join(app.getPath('userData'), 'updates'),
-    targetExe: updateTarget(),
+    targetExe: target,
     log: (text, level) => {
       session?.log.append(text, level);
       session?.log.drain();
     },
     onState: (state) => push('update:state', state),
     mac: platform.id === 'mac' ? await macUpdateDeps() : undefined,
+    linux: channel === 'appimage' ? await linuxUpdateDeps(target) : undefined,
   });
 
   registerIpc(session, settings);
@@ -494,7 +520,7 @@ async function bootstrap(): Promise<void> {
   // Never on the Store channel, whatever the setting says. Windows owns the package there, so the
   // request could only ever produce a version number this app is not permitted to act on, and the
   // app's own claim that this is its only unprompted network call should stay true in every build.
-  if (settings.value.checkForUpdates && updateChannel() !== 'store') void updater.check(true);
+  if (settings.value.checkForUpdates && channel !== 'store') void updater.check(true);
 }
 
 // Traced rather than left to float: an exception here previously produced a process that exited with no

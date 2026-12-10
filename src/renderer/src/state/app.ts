@@ -136,6 +136,7 @@ export const updateStore = new Store<UpdateState>({
   checkedAt: null,
   error: null,
   blocked: null,
+  installCommand: null,
 });
 export const logStore = new Store<readonly LogLine[]>([]);
 export const toastStore = new Store<readonly Toast[]>([]);

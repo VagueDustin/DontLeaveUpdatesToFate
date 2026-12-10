@@ -12,6 +12,7 @@
 
 import { join } from 'node:path';
 import { psQuote, startHandover } from './handover.js';
+import { installCommandFor, type AppImageSwapRequest } from './platform/linux-update.js';
 import type { MacSwapRequest } from './platform/mac-update.js';
 import type { UpdateChannel, UpdateState } from '../shared/types.js';
 import {
@@ -61,6 +62,12 @@ export interface SelfUpdaterDeps {
    * `swap` (startMacSwap in production). `blocked` says why this copy cannot replace itself.
    */
   mac?: { helper: string; blocked: string | null; swap: (request: MacSwapRequest) => boolean };
+  /**
+   * Linux only. An AppImage (`targetExe` is the .AppImage file) is handed to `helper` through `swap`
+   * (startAppImageSwap in production); `blocked` says why it cannot replace itself. An rpm or Arch copy
+   * never installs: it shows the command instead.
+   */
+  linux?: { helper: string; blocked: string | null; swap: (request: AppImageSwapRequest) => boolean };
 }
 
 /** How often the download progress is pushed to the renderer. One frame at 20fps. */
@@ -84,7 +91,8 @@ export class SelfUpdater {
       verified: false,
       checkedAt: null,
       error: null,
-      blocked: deps.mac?.blocked ?? null,
+      blocked: deps.mac?.blocked ?? deps.linux?.blocked ?? null,
+      installCommand: null,
     };
   }
 
@@ -188,7 +196,14 @@ export class SelfUpdater {
 
     const abort = new AbortController();
     this.abort = abort;
-    this.patch({ stage: 'downloading', received: 0, total: asset.size, error: null, downloaded: null });
+    this.patch({
+      stage: 'downloading',
+      received: 0,
+      total: asset.size,
+      error: null,
+      downloaded: null,
+      installCommand: null,
+    });
     this.deps.log(`Downloading ${asset.name} (${megabytes(asset.size)}).`, 'system');
 
     try {
@@ -226,6 +241,11 @@ export class SelfUpdater {
         stage: 'ready',
         downloaded: result.path,
         verified: digest !== null,
+        // An rpm or Arch package is installed by the system's package manager, as root, by the user.
+        installCommand:
+          this.deps.channel === 'rpm' || this.deps.channel === 'pacman'
+            ? installCommandFor(this.deps.channel, result.path)
+            : null,
         received: asset.size,
         total: asset.size,
       });
@@ -264,7 +284,30 @@ export class SelfUpdater {
     if (this.state.stage !== 'ready' || !this.state.downloaded) return false;
     if (this.deps.channel === 'dev' || !this.deps.targetExe) return false;
 
+    // An rpm or Arch copy is installed by its package manager, never by this app: the state carries
+    // the command and the user runs it.
+    if (this.deps.channel === 'rpm' || this.deps.channel === 'pacman') return false;
+
     const logPath = join(this.deps.workDir, 'handover.log');
+
+    const linux = this.deps.linux;
+    if (linux && this.deps.channel === 'appimage') {
+      if (linux.blocked) return false;
+      const started = linux.swap({
+        helper: linux.helper,
+        downloaded: this.state.downloaded,
+        target: this.deps.targetExe,
+        log: logPath,
+        pid: process.pid,
+      });
+      this.deps.log(
+        started
+          ? 'Closing, then replacing this AppImage with the new version.'
+          : 'Could not start the update helper; the update was not installed.',
+        started ? 'system' : 'error',
+      );
+      return started;
+    }
 
     const mac = this.deps.mac;
     if (mac) {

@@ -120,6 +120,35 @@ mac:
     - from: resources/mac
       to: mac
 
+# Linux: three artifacts, one per way a copy gets onto a machine and therefore one per way it updates
+# (see src/main/platform/linux-update.ts). x64 only. The executable name carries no apostrophe or
+# space, so the desktop entry, the rpm, the Arch package and the process all agree on it.
+linux:
+  target:
+    - target: rpm
+      arch: [x64]
+    - target: pacman
+      arch: [x64]
+    - target: AppImage
+      arch: [x64]
+  category: System
+  # Installed entry is dont-leave-updates-to-fate.desktop, matching desktopName in package.json.
+  syncDesktopName: true
+  executableName: dont-leave-updates-to-fate
+  icon: resources/icon.png
+  synopsis: Scan every package manager on this machine and update what has fallen behind.
+  # One name for all three, the Arch package included, so the release workflow and assetFor agree.
+  artifactName: DontLeaveUpdatesToFate-${version}-x86_64.${ext}
+  desktop:
+    entry:
+      # StartupWMClass defaults to `desktopName` from package.json (minus .desktop), which is also what
+      # Electron reports as the window class and Wayland app id, so the dock pairs window and icon.
+      Keywords: update;upgrade;package;dnf;pacman;flatpak;
+  # The AppImage swap helper runs as its own process after the app exits, so it ships beside the asar.
+  extraResources:
+    - from: resources/linux
+      to: linux
+
 dmg:
   # A plain volume name, no apostrophe, for anyone installing by hand from Terminal.
   title: DontLeaveUpdatesToFate ${version}

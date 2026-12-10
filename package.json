@@ -2,7 +2,8 @@
   "name": "dont-leave-updates-to-fate",
   "version": "1.8.1",
   "private": true,
-  "description": "Scan every package manager on your Windows machine and update what has fallen behind. Provided by VagueDustin Enterprises.",
+  "desktopName": "dont-leave-updates-to-fate.desktop",
+  "description": "Scan every package manager on your machine and update what has fallen behind. Provided by VagueDustin Enterprises.",
   "author": {
     "name": "VagueDustin Enterprises",
     "email": "noreply@vaguedustin.com"
@@ -35,6 +36,7 @@
     "dist:portable": "npm run build && electron-builder --win portable --publish never",
     "dist:installer": "npm run build && electron-builder --win nsis --publish never",
     "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --publish never",
     "probe": "electron scripts/probe-runtime.mjs",
     "check:glass": "electron scripts/check-glass.mjs"
   },

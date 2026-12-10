@@ -28,7 +28,7 @@ function megabytes(bytes: number): string {
 }
 
 /** What the primary button offers, given the stage and what this build can actually do. */
-function action(state: UpdateState): { label: string; icon: 'download' | 'check'; run: () => void } | null {
+function action(state: UpdateState): { label: string; icon: 'download' | 'check' | 'folder'; run: () => void } | null {
   if (state.stage === 'available') {
     // Cannot replace itself where it sits (macOS, run from the dmg): point at the release instead.
     if (state.blocked && state.release) {
@@ -39,8 +39,14 @@ function action(state: UpdateState): { label: string; icon: 'download' | 'check'
     return { label: 'Download', icon: 'download', run: () => void downloadUpdate() };
   }
   if (state.stage === 'ready') {
+    // An rpm or Arch package is installed by the system's package manager, so there is nothing to
+    // close: the bar shows the command and offers to show the file.
+    if (state.installCommand && state.downloaded) {
+      const file = state.downloaded;
+      return { label: 'Reveal', icon: 'folder', run: () => void window.fate.reveal(file) };
+    }
     return {
-      label: state.channel === 'portable' ? 'Replace and restart' : 'Close and install',
+      label: state.channel === 'portable' || state.channel === 'appimage' ? 'Replace and restart' : 'Close and install',
       icon: 'check',
       run: () => void installUpdate(),
     };
@@ -78,6 +84,11 @@ export function UpdateBar(): JSX.Element | null {
           <>
             Downloading {release.version}, {megabytes(state.received)}
             {state.total > 0 && ` of ${megabytes(state.total)}`}
+          </>
+        ) : state.stage === 'ready' && state.installCommand ? (
+          <>
+            <strong>{release.version} is ready.</strong> Downloaded and verified. Install it with:{' '}
+            <code className="updatebar__command">{state.installCommand}</code>
           </>
         ) : state.stage === 'ready' ? (
           <>

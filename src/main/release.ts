@@ -94,6 +94,13 @@ export function versionFromTag(tag: string): string {
   return tag.trim().replace(/^v/i, '');
 }
 
+/** The Linux artifact each channel is offered. electron-builder names the Arch package `.pacman`. */
+const LINUX_SUFFIX: Partial<Record<UpdateChannel, string>> = {
+  appimage: '-x86_64.appimage',
+  rpm: '-x86_64.rpm',
+  pacman: '-x86_64.pacman',
+};
+
 /**
  * Which artifact this build should be offered.
  *
@@ -110,7 +117,15 @@ export function assetFor(
   os: NodeJS.Platform = process.platform,
 ): Asset | null {
   if (channel === 'dev') return null;
-  const suffix = os === 'darwin' ? '-arm64.dmg' : channel === 'portable' ? '-portable.exe' : '-setup.exe';
+  const suffix =
+    os === 'darwin'
+      ? '-arm64.dmg'
+      : os === 'linux'
+        ? LINUX_SUFFIX[channel as 'appimage' | 'rpm' | 'pacman']
+        : channel === 'portable'
+          ? '-portable.exe'
+          : '-setup.exe';
+  if (!suffix) return null;
   return assets.find((a) => a.name.toLowerCase().endsWith(suffix)) ?? null;
 }
 
@@ -362,7 +377,7 @@ export async function downloadAsset(
  * is where they used to go, and a cleanup routine let loose in someone's Downloads folder is a
  * catastrophe, not a bug. Nothing is deleted unless its name is one this app writes.
  */
-const OURS = /^DontLeaveUpdatesToFate-\d[\d.]*-(?:(?:setup|portable)\.exe|arm64\.dmg)$/i;
+const OURS = /^DontLeaveUpdatesToFate-\d[\d.]*-(?:(?:setup|portable)\.exe|arm64\.dmg|x86_64\.(?:AppImage|rpm|pacman))$/i;
 
 /**
  * Remove installers left in the download directory by an earlier session.
