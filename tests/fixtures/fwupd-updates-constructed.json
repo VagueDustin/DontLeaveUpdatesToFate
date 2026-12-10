@@ -1,0 +1,72 @@
+{
+  "Devices": [
+    {
+      "Name": "System Firmware",
+      "DeviceId": "ec5a0c57b48333725fc5c6c733bfd4958d910cce",
+      "Guid": [
+        "a0fd4aef-f691-4c90-a089-7dd4f4481db0"
+      ],
+      "Summary": "UEFI System Resource Table device (updated via NVRAM)",
+      "DetailsUrl": "http://www.lenovo.com/",
+      "Plugin": "uefi_capsule",
+      "Protocols": [
+        "org.uefi.capsule"
+      ],
+      "Flags": [
+        "internal",
+        "updatable",
+        "require-ac",
+        "supported",
+        "needs-reboot",
+        "can-verify",
+        "usable-during-update"
+      ],
+      "RequestFlags": [
+        "allow-generic-message"
+      ],
+      "Vendor": "Lenovo",
+      "VendorIds": [
+        "DMI:LENOVO"
+      ],
+      "Version": "0.1.43",
+      "VersionFormat": "triplet",
+      "VersionRaw": 65579,
+      "Icons": [
+        "computer"
+      ],
+      "Created": 1796866557,
+      "UpdateState": 2,
+      "Releases": [
+        {
+          "AppstreamId": "com.lenovo.ThinkPadN3XETXXW.firmware",
+          "ReleaseId": "150755",
+          "RemoteId": "lvfs",
+          "Name": "ThinkPad X1 Carbon 11th / X1 Yoga 8th",
+          "Summary": "System Firmware for Lenovo ThinkPad X1 Carbon 11th / X1 Yoga 8th",
+          "Version": "0.1.44",
+          "Filename": "Lenovo-ThinkPad-X1Carbon11th-X1Yoga8th-SystemFirmware-1.44.cab",
+          "Protocol": "org.uefi.capsule",
+          "Categories": [
+            "X-System"
+          ],
+          "Issues": [
+            "LEN-221029"
+          ],
+          "License": "LicenseRef-proprietary",
+          "Size": 30138976,
+          "Created": 1787184000,
+          "Locations": [
+            "https://fwupd.org/downloads/b9a9babee537dcb27bcefc123c3f16546ca2d520b4f2530c5f7f0b0c2a438b0b-Lenovo-ThinkPad-X1Carbon11th-X1Yoga8th-SystemFirmware-1.44.cab"
+          ],
+          "Homepage": "http://www.lenovo.com/",
+          "Urgency": "high",
+          "Vendor": "Lenovo",
+          "Flags": [
+            "trusted-metadata",
+            "trusted-report"
+          ]
+        }
+      ]
+    }
+  ]
+}
