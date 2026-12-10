@@ -7,7 +7,7 @@
 #   SWAP_TARGET      the AppImage file to replace
 #   SWAP_LOG         the handover log
 #   SWAP_PID         the app's process id, to wait for
-#   SWAP_RELAUNCH    optional relaunch command (tests use /usr/bin/true); defaults to the target
+#   SWAP_SHA256      the digest the staged copy must match, checked just before it replaces the target
 #
 # Whatever happens, an executable AppImage is left at the target: the new one if the swap worked, the
 # old one untouched otherwise.
@@ -22,11 +22,7 @@ say() { printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$1" >> "$SWAP_LOG"; }
 relaunch() {
   # The old instance's AppImage variables describe its own mount, which is about to be gone.
   unset APPIMAGE APPDIR ARGV0 OWD
-  if [ -n "$SWAP_RELAUNCH" ]; then
-    "$SWAP_RELAUNCH" >/dev/null 2>&1 &
-  else
-    "$target" >/dev/null 2>&1 &
-  fi
+  "$target" >/dev/null 2>&1 &
 }
 
 say "swap: starting for pid $SWAP_PID"
@@ -52,7 +48,16 @@ fi
 # Copy beside the target first, so the final step is a rename on one filesystem and the old file is
 # only ever replaced by a complete one.
 rm -f "$staged"
-if cp "$downloaded" "$staged" && chmod 755 "$staged" && mv -f "$staged" "$target"; then
+if cp "$downloaded" "$staged" && chmod 755 "$staged"; then
+  actual="$(sha256sum "$staged" 2>/dev/null | cut -d' ' -f1)"
+  if [ -z "$SWAP_SHA256" ] || [ "$actual" != "$SWAP_SHA256" ]; then
+    say "swap: the staged file did not match its checksum, keeping the current version"
+    rm -f "$staged"
+    relaunch
+    exit 1
+  fi
+fi
+if [ -f "$staged" ] && mv -f "$staged" "$target"; then
   rm -f "$downloaded"
   say "swap: swapped in the new version"
   relaunch

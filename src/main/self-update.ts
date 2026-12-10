@@ -78,6 +78,8 @@ export class SelfUpdater {
   private release: Release | null = null;
   private abort: AbortController | null = null;
   private lastPush = 0;
+  /** The SHA-256 the current download was verified against (Linux AppImage swap re-checks it). */
+  private digest: string | null = null;
 
   constructor(private readonly deps: SelfUpdaterDeps) {
     this.state = {
@@ -214,6 +216,20 @@ export class SelfUpdater {
         abort.signal,
       ).catch(() => null);
 
+      /*
+        Linux never installs, or tells anyone to install, a file nothing vouches for. The AppImage swap
+        replaces the running program, and an rpm or Arch package is the one place the user is told to
+        run a command as root on the file. No published checksum, no update; the release page is the
+        way to get it by hand.
+      */
+      if (!digest && isLinuxChannel(this.deps.channel)) {
+        const notes = this.state.release?.notesUrl ?? '';
+        const message = `That release published no checksum for ${asset.name}, so it was not downloaded or installed. Get it by hand from ${notes}`;
+        this.deps.log(message, 'error');
+        this.patch({ stage: 'error', error: message, received: 0, total: 0 });
+        return this.state;
+      }
+
       if (!digest) {
         this.deps.log(
           'That release publishes no checksum for this file; only its size can be checked.',
@@ -237,6 +253,7 @@ export class SelfUpdater {
         digest ? 'success' : 'warn',
       );
 
+      this.digest = digest;
       this.patch({
         stage: 'ready',
         downloaded: result.path,
@@ -292,10 +309,12 @@ export class SelfUpdater {
 
     const linux = this.deps.linux;
     if (linux && this.deps.channel === 'appimage') {
-      if (linux.blocked) return false;
+      if (linux.blocked || !this.digest) return false;
       const started = linux.swap({
         helper: linux.helper,
         downloaded: this.state.downloaded,
+        sha256: this.digest,
+        workDir: this.deps.workDir,
         target: this.deps.targetExe,
         log: logPath,
         pid: process.pid,
@@ -368,6 +387,10 @@ export class SelfUpdater {
     this.state = { ...this.state, ...patch };
     this.deps.onState(this.state);
   }
+}
+
+function isLinuxChannel(channel: UpdateChannel): boolean {
+  return channel === 'appimage' || channel === 'rpm' || channel === 'pacman';
 }
 
 function megabytes(bytes: number): string {

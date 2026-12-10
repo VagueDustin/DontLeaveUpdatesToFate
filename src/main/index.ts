@@ -25,12 +25,13 @@ import type {
 } from '../shared/types.js';
 import { platform } from './platform/index.js';
 import { fallbackEnv } from './platform/login-env.js';
-import { clearResolveCache } from './exec.js';
+import { clearResolveCache, resolveBinary, runCommand } from './exec.js';
 import { LogStore, suggestedLogName } from './logstore.js';
 import { SelfUpdater, type SelfUpdaterDeps } from './self-update.js';
 import { macResource } from './platform/mac.js';
 import {
   appImageLocationWritable,
+  appImageTarget,
   linuxChannel,
   linuxResource,
   packageOwnerOf,
@@ -69,12 +70,23 @@ const IS_STORE =
  * responsible instead. `store` is checked BEFORE portable because the two are not exclusive, an
  * MSIX can carry the portable executable and would otherwise be misread as one.
  */
+/** The AppImage file this process runs from, once `updateChannel` has proved it is one. */
+let appImagePath: string | null = null;
+
 async function updateChannel(): Promise<UpdateChannel> {
   if (!app.isPackaged) return 'dev';
   // Linux: an AppImage announces itself; otherwise ask which package manager owns this executable.
   // Neither means it was unpacked by hand, which is treated like a development run.
   if (platform.id === 'linux') {
-    return linuxChannel(process.env, process.env.APPIMAGE ? null : await packageOwnerOf(app.getPath('exe')));
+    const exe = app.getPath('exe');
+    appImagePath = await appImageTarget(process.env, exe);
+    const owner = appImagePath
+      ? null
+      : await packageOwnerOf(exe, runCommand, resolveBinary, (text) => {
+          session?.log.append(text, 'warn');
+          session?.log.drain();
+        });
+    return linuxChannel({ APPIMAGE: appImagePath ?? undefined }, owner);
   }
   if (IS_STORE) return 'store';
   return IS_PORTABLE ? 'portable' : 'installed';
@@ -114,7 +126,7 @@ function updateTarget(channel: UpdateChannel): string | null {
   if (platform.id === 'mac') return bundleOf(app.getPath('exe'));
   // Linux: an AppImage replaces its own file. An rpm or Arch copy is replaced by its package manager,
   // not by us, and a copy unpacked by hand has nothing to replace.
-  if (platform.id === 'linux') return channel === 'appimage' ? (process.env.APPIMAGE ?? null) : null;
+  if (platform.id === 'linux') return channel === 'appimage' ? appImagePath : null;
   return IS_PORTABLE ? (process.env.PORTABLE_EXECUTABLE_FILE ?? null) : app.getPath('exe');
 }
 

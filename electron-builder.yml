@@ -149,6 +149,21 @@ linux:
     - from: resources/linux
       to: linux
 
+# electron-builder's default Arch dependency list is written for a package that uses the system Electron
+# (ffmpeg, re2, snappy, http-parser, libappindicator-gtk3, ...). This one bundles its own Electron, and
+# http-parser and libappindicator-gtk3 no longer exist in the Arch repositories, so with the defaults
+# `pacman -U` refuses to install it. These are the libraries a bundled Electron needs from the system.
+pacman:
+  depends:
+    - gtk3
+    - libnotify
+    - nss
+    - libxss
+    - libxtst
+    - xdg-utils
+    - at-spi2-core
+    - libsecret
+
 dmg:
   # A plain volume name, no apostrophe, for anyone installing by hand from Terminal.
   title: DontLeaveUpdatesToFate ${version}
