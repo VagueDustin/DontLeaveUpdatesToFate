@@ -58,6 +58,14 @@ export interface Provider {
 
   /** Upgrade exactly one package. Streaming output goes through `rt.emitStream`. */
   upgrade(item: UpdateItem, info: ProviderInfo, rt: ProviderRuntime): Promise<CommandResult>;
+
+  /**
+   * Upgrade all of this manager's selected packages in one command: one password prompt, one
+   * transaction. When present, the session calls this instead of `upgrade`, classifies the single
+   * result once for every item, and lets its post-run check settle each item individually. A command
+   * run through `elevation.wrap` sets `viaPkexec` on the result, and runs `uninterruptible`.
+   */
+  upgradeMany?(items: UpdateItem[], info: ProviderInfo, rt: ProviderRuntime): Promise<CommandResult>;
 }
 
 export const NOT_FOUND = (command: string): ProbeResult => ({

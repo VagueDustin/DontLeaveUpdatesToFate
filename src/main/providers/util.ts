@@ -33,6 +33,21 @@ export interface RunOptions {
   extraEnv?: NodeJS.ProcessEnv;
   /** Exit codes that are not failures, e.g. `npm outdated` exits 1 when it finds something. */
   okCodes?: number[];
+  /**
+   * Never signal this command, by Cancel or by the timeout: a root package transaction (dnf, pacman)
+   * must run to its end. The log says why the app is still waiting; see `runCommand`.
+   */
+  uninterruptible?: boolean;
+  /** Called once per cancel or timeout that an uninterruptible command outlived, after the log line. */
+  onOverrun?: (reason: 'cancel' | 'timeout') => void;
+}
+
+/** What the log says when Cancel arrives during a transaction that is never interrupted. */
+export const FINISHING_TRANSACTION = 'Finishing the transaction, then stopping.';
+
+/** What the log says when an uninterruptible transaction outlives the per-command timeout. */
+export function transactionStillRunning(timeoutMs: number): string {
+  return `Still running after ${Math.round(timeoutMs / 1000)}s. A package transaction is never stopped midway, so this waits for it to finish.`;
 }
 
 /** The line to report for a run whose output was not echoed, or null when it did not fail. */
@@ -48,7 +63,15 @@ export async function run(
   args: string[],
   options: RunOptions = {},
 ): Promise<CommandResult> {
-  const { quiet = false, echoOutput = true, timeoutMs = rt.timeoutMs, extraEnv, okCodes } = options;
+  const {
+    quiet = false,
+    echoOutput = true,
+    timeoutMs = rt.timeoutMs,
+    extraEnv,
+    okCodes,
+    uninterruptible,
+    onOverrun,
+  } = options;
 
   // Echo the command before running it, so an exported log reads as a transcript someone could
   // replay by hand rather than a wall of context-free output.
@@ -63,6 +86,13 @@ export async function run(
     signal: rt.signal,
     extraEnv,
     onLine: streamLines ? (line, stream) => rt.emitStream(line, stream) : undefined,
+    uninterruptible,
+    onOverrun: uninterruptible
+      ? (reason) => {
+          rt.emit(reason === 'cancel' ? FINISHING_TRANSACTION : transactionStillRunning(timeoutMs), 'warn');
+          onOverrun?.(reason);
+        }
+      : undefined,
   });
 
   if (!quiet) {

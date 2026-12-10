@@ -250,6 +250,9 @@ export interface RunOptions {
    * `close` would then wait for the job, not the shell. The process group is stopped once it settles.
    */
   settleWhen?: (stdout: string) => boolean;
+  /** Never signal this process: on cancel or timeout, keep waiting and report through onOverrun. */
+  uninterruptible?: boolean;
+  onOverrun?: (reason: 'cancel' | 'timeout') => void;
 }
 
 export interface CommandResult {
@@ -266,6 +269,12 @@ export interface CommandResult {
   durationMs: number;
   /** The command line as a human would type it, for the log header. */
   display: string;
+  /**
+   * True when the command ran through polkit's `pkexec` (the elevation model's `wrap`). Set by the
+   * provider that wrapped it, not here: it is what tells the session that exit 126 and 127 are pkexec's
+   * own answers (dialog dismissed, no dialog available) rather than the package manager's.
+   */
+  viaPkexec?: boolean;
 }
 
 /** Quote for a `cmd.exe /c` verbatim command line. Safe because `"` can never appear in an arg. */
@@ -320,7 +329,8 @@ function childEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export async function runCommand(options: RunOptions): Promise<CommandResult> {
-  const { file, args, timeoutMs, signal, onLine, cwd, input, settleWhen } = options;
+  const { file, args, timeoutMs, signal, onLine, cwd, input, settleWhen, uninterruptible = false, onOverrun } =
+    options;
 
   for (const arg of args) assertSafeArg(arg);
 
@@ -440,12 +450,35 @@ export async function runCommand(options: RunOptions): Promise<CommandResult> {
     });
   }
 
+  /*
+    A package transaction running as root (dnf, pacman through pkexec) is never signalled, by Cancel or
+    by the timeout. Killing one midway is how a system ends up half upgraded, and the kill would fail
+    with EPERM anyway, since pkexec runs the tool as root. So an uninterruptible command only reports
+    the cancel or the timeout through onOverrun and goes on waiting; the result is the command's own.
+
+    The app cannot tell when pkexec's password dialog has been answered, so the transaction is treated
+    as possibly started from the moment the command is spawned, and Cancel never signals it at all. A
+    cancel that arrives before the spawn still abandons the step (the early return above). While the
+    dialog is still showing, the user can dismiss it themselves, and pkexec then exits 126.
+  */
+  const overrun = (reason: 'cancel' | 'timeout'): void => {
+    if (!settled) onOverrun?.(reason);
+  };
+
   const timer = setTimeout(() => {
+    if (uninterruptible) {
+      overrun('timeout');
+      return;
+    }
     timedOut = true;
     stop();
   }, timeoutMs);
 
   const onAbort = (): void => {
+    if (uninterruptible) {
+      overrun('cancel');
+      return;
+    }
     cancelled = true;
     stop();
   };

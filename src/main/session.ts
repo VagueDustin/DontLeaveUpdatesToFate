@@ -35,6 +35,7 @@ import {
 } from './exec.js';
 import { looksLikePermissionFailure } from './elevation.js';
 import { sudoDeclined } from './providers/softwareupdate.js';
+import { PKEXEC_DECLINED, PKEXEC_UNAVAILABLE, pkexecOutcome } from './platform/polkit.js';
 import { platform } from './platform/index.js';
 import { censusWords, runningAppsAmong } from './platform/mac-apps.js';
 import { BREW_ENV } from './providers/brew.js';
@@ -410,7 +411,8 @@ export class Session {
   }
 
   /**
-   * Upgrade the given items, one at a time, in provider order.
+   * Upgrade the given items, one at a time, in provider order. A manager with `upgradeMany` takes all
+   * of its items in one command instead; see `planRunSteps` for where that step falls in the order.
    *
    * Keys rather than items are passed in so the renderer cannot inject a package that was never
    * scanned: every key is resolved against the current scan results and anything unknown is dropped.
@@ -514,81 +516,13 @@ export class Session {
         ? await this.censusStep(censusWords(platform.id).before)
         : null;
 
-    for (const [index, item] of items.entries()) {
-      if (abort.signal.aborted) {
-        this.patchJob(item.key, { status: 'cancelled', detail: 'Cancelled before it started.' });
-        continue;
-      }
-
-      const info = this.infos.find((p) => p.id === item.provider);
-      const provider = info ? getProvider(item.provider) : undefined;
-
-      if (!info || !provider || !info.binary) {
-        this.patchJob(item.key, {
-          status: 'skipped',
-          detail: `${item.provider} is no longer available.`,
-        });
-        continue;
-      }
-
-      /*
-        Switched off means off for runs too. Turning a manager off keeps its binary on `info` (so turning
-        it back on needs no re-probe), and the binary was the only thing this loop checked, so a run
-        started with its rows still selected upgraded them anyway. Re-read per item, because the switch
-        can be flipped while a long run is in progress.
-      */
-      if (this.settings.value.disabledProviders.includes(item.provider)) {
-        this.patchJob(item.key, {
-          status: 'skipped',
-          detail: `${info.label} is switched off in Settings.`,
-        });
-        continue;
-      }
-
-      this.runState = { ...this.runState, activeKey: item.key };
-      this.patchJob(item.key, { status: 'running', startedAt: Date.now() });
-
-      this.log.rule(
-        `[${index + 1}/${items.length}] ${item.name}, ${item.currentVersion} → ${item.availableVersion}`,
-        { provider: item.provider, jobKey: item.key },
-      );
-
-      let result: CommandResult;
-      try {
-        result = await provider.upgrade(
-          item,
-          info,
-          this.runtimeFor(item.provider, abort.signal, timeoutMs, item.key),
-        );
-      } catch (error) {
-        const detail = describeError(error);
-        this.log.append(detail, 'error', { provider: item.provider, jobKey: item.key });
-        this.patchJob(item.key, {
-          status: 'failed',
-          detail,
-          finishedAt: Date.now(),
-          exitCode: null,
-          retryable: false,
-        });
-        continue;
-      }
-
-      const verdict = classify(item.provider, result);
-      if (verdict.restartPending) this.awaitingRestart.add(item.key);
-      else this.awaitingRestart.delete(item.key);
-      this.patchJob(item.key, {
-        status: verdict.status,
-        detail: verdict.detail,
-        exitCode: result.code,
-        finishedAt: Date.now(),
-        retryable: verdict.retryable ?? false,
-      });
-
-      this.log.append(
-        verdict.detail ?? (verdict.status === 'success' ? 'Updated.' : verdict.status),
-        verdict.status === 'success' ? 'success' : verdict.status === 'failed' ? 'error' : 'warn',
-        { provider: item.provider, jobKey: item.key },
-      );
+    const steps = planRunSteps(items, (id) => typeof getProvider(id)?.upgradeMany === 'function');
+    let position = 0;
+    for (const step of steps) {
+      const at = { index: position, total: items.length };
+      position += step.items.length;
+      if (step.batch) await this.upgradeBatch(step.items, at, abort.signal, timeoutMs);
+      else await this.upgradeOne(step.items[0]!, at, abort.signal, timeoutMs);
     }
 
     // Exit code 0 is the installer's word for it. Ask the manager whether the version actually moved.
@@ -648,6 +582,172 @@ export class Session {
     }
 
     return this.runState;
+  }
+
+  /** One package through `provider.upgrade`, the path every manager without `upgradeMany` takes. */
+  private async upgradeOne(
+    item: UpdateItem,
+    at: { index: number; total: number },
+    signal: AbortSignal,
+    timeoutMs: number,
+  ): Promise<void> {
+    if (signal.aborted) {
+      this.patchJob(item.key, { status: 'cancelled', detail: 'Cancelled before it started.' });
+      return;
+    }
+
+    const info = this.infos.find((p) => p.id === item.provider);
+    const provider = info ? getProvider(item.provider) : undefined;
+
+    if (!info || !provider || !info.binary) {
+      this.patchJob(item.key, {
+        status: 'skipped',
+        detail: `${item.provider} is no longer available.`,
+      });
+      return;
+    }
+
+    /*
+      Switched off means off for runs too. Turning a manager off keeps its binary on `info` (so turning
+      it back on needs no re-probe), and the binary was the only thing this loop checked, so a run
+      started with its rows still selected upgraded them anyway. Re-read per item, because the switch
+      can be flipped while a long run is in progress.
+    */
+    if (this.settings.value.disabledProviders.includes(item.provider)) {
+      this.patchJob(item.key, {
+        status: 'skipped',
+        detail: `${info.label} is switched off in Settings.`,
+      });
+      return;
+    }
+
+    this.runState = { ...this.runState, activeKey: item.key };
+    this.patchJob(item.key, { status: 'running', startedAt: Date.now() });
+
+    this.log.rule(
+      `[${at.index + 1}/${at.total}] ${item.name}, ${item.currentVersion} → ${item.availableVersion}`,
+      { provider: item.provider, jobKey: item.key },
+    );
+
+    let result: CommandResult;
+    try {
+      result = await provider.upgrade(item, info, this.runtimeFor(item.provider, signal, timeoutMs, item.key));
+    } catch (error) {
+      const detail = describeError(error);
+      this.log.append(detail, 'error', { provider: item.provider, jobKey: item.key });
+      this.patchJob(item.key, {
+        status: 'failed',
+        detail,
+        finishedAt: Date.now(),
+        exitCode: null,
+        retryable: false,
+      });
+      return;
+    }
+
+    const verdict = this.verdictFor(item.provider, result);
+    if (verdict.restartPending) this.awaitingRestart.add(item.key);
+    else this.awaitingRestart.delete(item.key);
+    this.patchJob(item.key, {
+      status: verdict.status,
+      detail: verdict.detail,
+      exitCode: result.code,
+      finishedAt: Date.now(),
+      retryable: verdict.retryable ?? false,
+    });
+
+    this.log.append(
+      verdict.detail ?? (verdict.status === 'success' ? 'Updated.' : verdict.status),
+      verdictLevel(verdict),
+      { provider: item.provider, jobKey: item.key },
+    );
+  }
+
+  /**
+   * All of one manager's selected packages through `provider.upgradeMany`: one command, one password
+   * prompt, one transaction. Every row shows as running, the single result is classified once and
+   * applied to all of them, and `confirmUpdates` then settles each row on its own, so a transaction
+   * that skipped one package does not report it as updated. A retry selects only the rows still
+   * behind, so it re-batches exactly those.
+   */
+  private async upgradeBatch(
+    batch: UpdateItem[],
+    at: { index: number; total: number },
+    signal: AbortSignal,
+    timeoutMs: number,
+  ): Promise<void> {
+    const id = batch[0]!.provider;
+    const patchAll = (patch: Partial<JobState>): void => {
+      for (const item of batch) this.patchJob(item.key, patch);
+    };
+
+    if (signal.aborted) {
+      patchAll({ status: 'cancelled', detail: 'Cancelled before it started.' });
+      return;
+    }
+
+    const info = this.infos.find((p) => p.id === id);
+    const provider = info ? getProvider(id) : undefined;
+
+    if (!info || !provider?.upgradeMany || !info.binary) {
+      patchAll({ status: 'skipped', detail: `${id} is no longer available.` });
+      return;
+    }
+    if (this.settings.value.disabledProviders.includes(id)) {
+      patchAll({ status: 'skipped', detail: `${info.label} is switched off in Settings.` });
+      return;
+    }
+
+    this.runState = { ...this.runState, activeKey: batch[0]!.key };
+    patchAll({ status: 'running', startedAt: Date.now() });
+
+    const range = batch.length === 1 ? `${at.index + 1}` : `${at.index + 1}-${at.index + batch.length}`;
+    this.log.rule(`[${range}/${at.total}] ${info.label}, ${batch.length} package(s) in one command`, {
+      provider: id,
+    });
+    for (const item of batch) {
+      this.log.append(`${item.name}, ${item.currentVersion} → ${item.availableVersion}`, 'system', {
+        provider: id,
+        jobKey: item.key,
+      });
+    }
+
+    let result: CommandResult;
+    try {
+      result = await provider.upgradeMany(batch, info, this.runtimeFor(id, signal, timeoutMs));
+    } catch (error) {
+      const detail = describeError(error);
+      this.log.append(detail, 'error', { provider: id });
+      patchAll({ status: 'failed', detail, finishedAt: Date.now(), exitCode: null, retryable: false });
+      return;
+    }
+
+    const verdict = this.verdictFor(id, result);
+    // Restart-pending rows from a batch are still confirmed: a package transaction that wants a
+    // reboot has still replaced the package, so the manager already reports the new version.
+    for (const item of batch) this.awaitingRestart.delete(item.key);
+    patchAll({
+      status: verdict.status,
+      detail: verdict.detail,
+      exitCode: result.code,
+      finishedAt: Date.now(),
+      retryable: verdict.retryable ?? false,
+    });
+
+    this.log.append(
+      verdict.detail ?? (verdict.status === 'success' ? 'Updated.' : verdict.status),
+      verdictLevel(verdict),
+      { provider: id },
+    );
+  }
+
+  /** `classify`, plus counting the polkit prompt when the command ran through pkexec. */
+  private verdictFor(provider: ProviderId, result: CommandResult): Verdict {
+    const elevation = platform.elevation;
+    if (result.viaPkexec && elevation.kind === 'polkit') {
+      elevation.recordPrompt(pkexecOutcome(result.code) === 'declined');
+    }
+    return classify(provider, result);
   }
 
   cancelRun(): void {
@@ -1108,6 +1208,12 @@ function classify(provider: ProviderId, result: CommandResult): Verdict {
   if (result.spawnFailed) {
     return { status: 'failed', detail: firstUsefulLine(result) ?? 'The command could not be started.' };
   }
+  // Through pkexec, 126 and 127 are pkexec's own answers, not the package manager's.
+  if (result.viaPkexec) {
+    const outcome = pkexecOutcome(result.code);
+    if (outcome === 'declined') return { status: 'failed', detail: PKEXEC_DECLINED, retryable: true };
+    if (outcome === 'unavailable') return { status: 'failed', detail: PKEXEC_UNAVAILABLE, retryable: false };
+  }
   if (result.code === 0) return { status: 'success', detail: provider === 'winget' ? installNote(result) : null };
 
   if (result.code !== null && REBOOT_CODES.has(result.code)) {
@@ -1255,6 +1361,48 @@ export function holdDuplicates(items: UpdateItem[]): UpdateItem[] {
     const owner = reach !== null && reach >= 0 ? found : undefined;
     return owner ? { ...item, pinned: true, source: `Updated through Chocolatey (${owner.id})` } : item;
   });
+}
+
+function verdictLevel(verdict: Verdict): LogLevel {
+  return verdict.status === 'success' ? 'success' : verdict.status === 'failed' ? 'error' : 'warn';
+}
+
+/** One step of a run: a single package, or all of a batch manager's packages in one command. */
+export interface RunStep<T> {
+  batch: boolean;
+  items: T[];
+}
+
+/**
+ * Split the run queue into steps.
+ *
+ * Ordering rule: a provider that `batches` runs all of its queued items as one step, placed where its
+ * first item stood, with its items in queue order. Every other item is a step of its own and keeps its
+ * original relative order. The queue arrives grouped by provider (table order) in practice, but this
+ * does not rely on it: a selection that interleaves two managers still gives a batch manager exactly
+ * one command.
+ */
+export function planRunSteps<T extends { provider: ProviderId }>(
+  items: readonly T[],
+  batches: (id: ProviderId) => boolean,
+): RunStep<T>[] {
+  const steps: RunStep<T>[] = [];
+  const batchOf = new Map<ProviderId, RunStep<T>>();
+  for (const item of items) {
+    if (!batches(item.provider)) {
+      steps.push({ batch: false, items: [item] });
+      continue;
+    }
+    const existing = batchOf.get(item.provider);
+    if (existing) {
+      existing.items.push(item);
+      continue;
+    }
+    const step: RunStep<T> = { batch: true, items: [item] };
+    batchOf.set(item.provider, step);
+    steps.push(step);
+  }
+  return steps;
 }
 
 export function orderForRun<T extends { provider: ProviderId }>(items: readonly T[]): T[] {
