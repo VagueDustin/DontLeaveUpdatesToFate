@@ -1,18 +1,18 @@
 /**
  * platform/linux.ts: the Linux implementation.
  *
- * Elevation is a stub for now; a later task fills it in. The shape is final so that task only adds
- * behaviour.
+ * Elevation goes through polkit's `pkexec`, see polkit.ts.
  */
 
 import { readFile } from 'node:fs/promises';
 import { homedir, release } from 'node:os';
 import { delimiter, join } from 'node:path';
 
-import { runCommand } from '../exec.js';
+import { resolveBinary, runCommand } from '../exec.js';
 import { diffBrokenShortcuts } from '../shortcuts.js';
 import { takeDesktopCensusIn } from './desktop-apps.js';
 import { readLoginShellEnv } from './login-env.js';
+import { PKEXEC_UNAVAILABLE, wrapWithPkexec } from './polkit.js';
 import { revealWithShell } from './reveal.js';
 import type { PlatformServices } from './types.js';
 
@@ -46,16 +46,23 @@ function launcherDirs(): string[] {
 
 const prompts = { shown: 0, declined: 0 };
 
+/** Absolute path of pkexec, set by the first successful `available()`. `wrap` is synchronous, so it reads this. */
+let pkexecPath: string | null = null;
+
 export const linuxPlatform: PlatformServices = {
   id: 'linux',
   revealInFileManager: revealWithShell,
   elevation: {
     kind: 'polkit',
+    /** Resolves pkexec once and caches it. Callers await this before the first `wrap`. */
     async available() {
-      return false;
+      if (pkexecPath === null) pkexecPath = await resolveBinary('pkexec');
+      return pkexecPath !== null;
     },
-    wrap() {
-      throw new Error('polkit elevation is not implemented yet');
+    /** Throws PKEXEC_UNAVAILABLE when pkexec was not found or `available()` has not succeeded yet. */
+    wrap(file, args) {
+      if (pkexecPath === null) throw new Error(PKEXEC_UNAVAILABLE);
+      return wrapWithPkexec(pkexecPath, file, args);
     },
     stats: () => ({ ...prompts }),
     recordPrompt(declined) {

@@ -36,7 +36,10 @@ export type ElevationModel =
       kind: 'polkit';
       /** True when a polkit agent and `pkexec` are present, so a root command can be prompted for. */
       available(): Promise<boolean>;
-      /** The command rewritten to run through `pkexec`. */
+      /**
+       * The command rewritten to run through `pkexec`. Synchronous, so callers await `available()` first;
+       * it throws an Error with the PKEXEC_UNAVAILABLE message when pkexec is missing or not yet resolved.
+       */
       wrap(file: string, args: string[]): { file: string; args: string[] };
       /** Count of authentication prompts this session, for the log header. */
       stats(): { shown: number; declined: number };
