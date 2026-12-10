@@ -37,6 +37,7 @@ import {
   parseAurOutdated,
   parseAurPacmanKeys,
   type AurHelper,
+  type AurPacmanKey,
 } from './aur-parse.js';
 import { pacmanNeedsRestart, parsePacmanChanged, type PacmanKeyQuestion } from './pacman-parse.js';
 import { buildItem, locate, probeVersion, run } from './util.js';
@@ -108,6 +109,19 @@ export async function scanAur(binary: string, rt: ProviderRuntime): Promise<Upda
 
 const describePacmanKey = (key: PacmanKeyQuestion): string => `signing key ${key.id}${key.user ? ` (${key.user})` : ''}`;
 
+/** Where a pacman key was asked for: the repository of the packages in that transaction, when known. */
+const describePacmanSource = (key: AurPacmanKey): string =>
+  key.repos.length > 0 ? `a package from repository ${key.repos.join(' or ')} that this AUR update needs` : 'a repository package this AUR update needs';
+
+/**
+ * What to run in a terminal to accept a refused key: the same packages, interactively. yay resolves a
+ * bare name against the repositories even with `--aur` (see aur-parse.ts), so its names carry `aur/`.
+ */
+export function acceptInTerminal(helper: AurHelper, names: readonly string[]): string {
+  const targets = helper === 'yay' ? names.map((name) => `aur/${name}`) : ['--aur', ...names];
+  return `Accept it once in a terminal with: ${helper} -S ${targets.join(' ')}`;
+}
+
 /**
  * The pkexec the helper is told to use in place of sudo. The elevation model exposes no path, so this
  * reads it from `wrap`, which names pkexec first, applied to the helper's own (absolute) path.
@@ -128,19 +142,21 @@ async function upgradeAur(items: UpdateItem[], binary: string, rt: ProviderRunti
   // As the user, never through pkexec itself: the helper calls pkexec for each install step.
   const result = await run(rt, binary, aurUpgradeArgs(helper, mode, pkexec, names), {
     extraEnv: AUR_ENV,
-    ...(aurNeedsAnswers(helper, mode) ? { answer: aurAnswer(mode) } : {}),
+    ...(aurNeedsAnswers(helper, mode) ? { answer: aurAnswer() } : {}),
   });
 
   const transcript = result.lines.join('\n');
-  const terminal = `Accept it once in a terminal with: ${helper} -S ${names.join(' ')}`;
+  const terminal = acceptInTerminal(helper, names);
   if (mode === 'accept') {
     const pacmanKeys = parseAurPacmanKeys(transcript, mode).filter((key) => key.imported);
     const sourceKeys = parseAurImportedSourceKeys(transcript);
     for (const key of pacmanKeys) {
-      rt.emit(`Accepted ${describePacmanKey(key)} for a repository package this AUR update needs, as Settings allow.`, 'warn');
+      rt.emit(`Accepted ${describePacmanKey(key)} for ${describePacmanSource(key)}, as Settings allow.`, 'warn');
     }
     for (const key of sourceKeys) {
-      rt.emit(`Accepted source signing key ${key.id} (${key.user}) into your GnuPG keyring for an AUR package, as Settings allow.`, 'warn');
+      const fingerprint = key.fingerprint ? `, fingerprint ${key.fingerprint}` : '';
+      const pkg = key.pkg ? `AUR package ${key.pkg}` : 'an AUR package';
+      rt.emit(`Accepted source signing key ${key.id} (${key.user}${fingerprint}) into your GnuPG keyring for ${pkg}, as Settings allow.`, 'warn');
     }
     if (pacmanKeys.length + sourceKeys.length > 0) result.keysAccepted = pacmanKeys.length + sourceKeys.length;
   } else if (result.code !== 0 && result.code !== null && !result.cancelled) {

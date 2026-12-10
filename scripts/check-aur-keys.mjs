@@ -142,8 +142,8 @@ async function upgrade(name, helper, mode, names, fixture) {
   const args = aurUpgradeArgs(helper, mode, '/usr/bin/sudo', names);
   const answers = aurNeedsAnswers(helper, mode);
   const command = ['exec', ...(answers ? ['-i'] : []), '-u', USER, '-w', `/home/${USER}`, '-e', 'LC_ALL=C', name, helper, ...args];
-  console.log(`$ podman ${command.join(' ')}${answers ? `   (answered by aurAnswer('${mode}'))` : ''}`);
-  const answer = aurAnswer(mode);
+  console.log(`$ podman ${command.join(' ')}${answers ? `   (answered by aurAnswer())` : ''}`);
+  const answer = aurAnswer();
   const replies = [];
   const result = await runCommand({
     file: podman,

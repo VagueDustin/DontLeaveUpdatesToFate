@@ -81,6 +81,8 @@ const readFixture = (name: string): string => readFileSync(join(FIXTURES, name),
 const PACKAGER_KEY = 'F296BDE50368C6CE';
 /** neofetch's validpgpkeys entry (Dylan Araps), as makepkg and gpg name it. */
 const SOURCE_KEY = '46D62DD9F1DE636E';
+/** Its full fingerprint, as both helpers list it before importing. */
+const SOURCE_FINGERPRINT = '7C20ADCD35D9797789B6BCC046D62DD9F1DE636E';
 
 const HELPERS = { paru: '/usr/bin/paru', yay: '/usr/bin/yay' } as const;
 
@@ -336,10 +338,10 @@ describe('aurUpgradeArgs', () => {
 });
 
 describe('aurAnswer (yay, refuse mode)', () => {
-  const refuse = aurAnswer('refuse');
+  const refuse = aurAnswer();
 
   it("says no to yay's source-key import", () => {
-    expect(refuse(':: Import? [Y/n]', [' :: PGP keys need importing:'])).toBe('n\n');
+    expect(refuse(':: Import? [Y/n]', [' -> 7C20ADCD35D9797789B6BCC046D62DD9F1DE636E, required by: neofetch'])).toBe('n\n');
     expect(refuse('Import? [Y/n]', [])).toBe('n\n');
   });
 
@@ -348,10 +350,25 @@ describe('aurAnswer (yay, refuse mode)', () => {
     expect(refuse('Trust signing key 46D62DD9F1DE636E? [y/N]', [])).toBe('n\n');
   });
 
-  it("takes the default for yay's other questions and its input line", () => {
-    expect(refuse('==> Remove make dependencies after install? [y/N]', [])).toBe('\n');
+  it("takes the default for yay's own questions, recognised by their text", () => {
+    expect(refuse(':: Remove make dependencies after install? [y/N]', [])).toBe('\n');
+    expect(refuse(':: Proceed with install? [Y/n]', [])).toBe('\n');
     expect(refuse(':: Try to build them anyway? [Y/n]', [])).toBe('\n');
+  });
+
+  it("takes the default at yay's input line only after a line yay prints for it", () => {
     expect(refuse('==>', ['Enter a number (default=1):'])).toBe('\n');
+    expect(refuse('==>', ['==> Packages to exclude (eg: "1 2 3", "1-3", "^4"):'])).toBe('\n');
+    expect(refuse('==>', ['==> [N]one [A]ll [Ab]ort [I]nstalled [No]tInstalled or (1 2 3, 1-3, ^4)'])).toBe('\n');
+    expect(refuse('==>', ['==> Starting build()...'])).toBeNull();
+  });
+
+  it('writes nothing for an unrecognised question, so no newline can wait in the pipe for Import?', () => {
+    // A build script's own question, and pacman's (pacman never reads under --ask).
+    expect(refuse('Overwrite existing configuration? [Y/n]', [])).toBeNull();
+    expect(refuse('==> Continue building anyway? [Y/n]', [])).toBeNull();
+    expect(refuse(':: Proceed with installation? [Y/n]', [])).toBeNull();
+    expect(refuse(':: Replace foo with extra/bar? [Y/n]', [])).toBeNull();
   });
 
   it('writes nothing for output that is not a question', () => {
@@ -359,8 +376,23 @@ describe('aurAnswer (yay, refuse mode)', () => {
     expect(refuse(' cowsay-3.8.4-1-any downloading...', [])).toBeNull();
   });
 
-  it('accept: the default for everything', () => {
-    expect(aurAnswer('accept')(':: Import? [Y/n]', [])).toBe('\n');
+  it('replays every prompt in the captured yay transcripts with the answer that was given, or none', () => {
+    for (const name of ['aur-yay-upgrade.txt', 'aur-yay-refuse-pacman-key.txt', 'aur-yay-refuse-source-key.txt']) {
+      const lines = readFixture(name).split('\n');
+      let prompts = 0;
+      lines.forEach((line, index) => {
+        // runCommand records an answered prompt as "<tail> <reply>"; pacman's own questions end the line.
+        const match = /^(.*\[[Yy]\/[Nn]\]:?)(?: (\S+))?$/.exec(line.trim());
+        if (!match) return;
+        prompts++;
+        const expected = match[2] === undefined ? null : `${match[2]}\n`;
+        // pacman's key question is refused by --ask=64 and printed with no reply; the answerer would say no too.
+        if (/Import PGP key/.test(match[1]!)) expect(refuse(match[1]!, lines.slice(0, index)), line).toBe('n\n');
+        else expect(refuse(match[1]!, lines.slice(0, index)), `${name}: ${line}`).toBe(expected);
+      });
+      expect(prompts, name).toBeGreaterThan(0);
+    }
+    expect(readFixture('aur-yay-refuse-source-key.txt')).toContain(':: Import? [Y/n] n');
   });
 });
 
@@ -444,7 +476,10 @@ describe('AUR upgradeMany', () => {
 
       expect(outcome.failureDetail).toContain(PACKAGER_KEY);
       expect(outcome.failureDetail).toContain('T.J. Townsend <blakkheim@archlinux.org>');
-      expect(outcome.failureDetail).toContain(`Accept it once in a terminal with: ${helper} -S cowsay-cthulhu`);
+      // yay resolves a bare name against the repositories, so its command names the AUR package itself.
+      const command = helper === 'yay' ? 'yay -S aur/cowsay-cthulhu' : 'paru -S --aur cowsay-cthulhu';
+      expect(outcome.failureDetail).toContain(`Accept it once in a terminal with: ${command}`);
+      expect(outcome.failureDetail).not.toMatch(/-S cowsay-cthulhu/);
       expect(outcome.keysAccepted).toBeUndefined();
       expect(logged.some((line) => line.text.startsWith('Accepted'))).toBe(false);
       expect(__test.classify('aur', outcome)).toMatchObject({ status: 'failed', retryable: false });
@@ -463,8 +498,13 @@ describe('AUR upgradeMany', () => {
       const outcome = await aurProvider.upgradeMany!([row('cowsay-cthulhu'), row('neofetch')], infoFor(helper), rt);
       const accepted = logged.filter((line) => line.level === 'warn' && line.text.startsWith('Accepted')).map((line) => line.text);
       expect(accepted).toHaveLength(2);
-      expect(accepted.some((text) => text.includes(PACKAGER_KEY))).toBe(true);
-      expect(accepted.some((text) => text.includes(SOURCE_KEY))).toBe(true);
+      // Id and user always; the repository for a pacman key, the full fingerprint and package for a source key.
+      const pacmanLine = accepted.find((text) => text.includes(PACKAGER_KEY))!;
+      expect(pacmanLine).toContain('T.J. Townsend <blakkheim@archlinux.org>');
+      expect(pacmanLine).toContain('repository extra');
+      const sourceLine = accepted.find((text) => text.includes(SOURCE_KEY))!;
+      expect(sourceLine).toContain(`fingerprint ${SOURCE_FINGERPRINT}`);
+      expect(sourceLine).toContain('AUR package neofetch');
       expect(outcome.keysAccepted).toBe(2);
       expect(outcome.failureDetail).toBeUndefined();
       expect(__test.classify('aur', outcome).status).toBe('success');
@@ -477,12 +517,15 @@ describe('AUR upgradeMany', () => {
         { id: PACKAGER_KEY, answer: 'no', imported: false },
       ]);
       expect(parseAurMissingSourceKeys(readFixture(`aur-${helper}-refuse-source-key.txt`))).toEqual([
-        { id: SOURCE_KEY, user: '', pkg: 'neofetch' },
+        { id: SOURCE_KEY, fingerprint: null, user: '', pkg: 'neofetch' },
       ]);
       expect(parseAurImportedSourceKeys(readFixture(`aur-${helper}-refuse-source-key.txt`))).toEqual([]);
       const accept = readFixture(`aur-${helper}-accept.txt`);
       expect(parseAurPacmanKeys(accept, 'accept')).toMatchObject([{ id: PACKAGER_KEY, imported: true }]);
-      expect(parseAurImportedSourceKeys(accept)).toEqual([{ id: SOURCE_KEY, user: 'Dylan Araps <dylan.araps@gmail.com>', pkg: null }]);
+      expect(parseAurImportedSourceKeys(accept)).toEqual([
+        { id: SOURCE_KEY, fingerprint: SOURCE_FINGERPRINT, user: 'Dylan Araps <dylan.araps@gmail.com>', pkg: helper === 'paru' ? 'neofetch-7.1.0-2' : 'neofetch' },
+      ]);
+      expect(parseAurPacmanKeys(accept, 'accept')).toMatchObject([{ id: PACKAGER_KEY, repos: ['extra'] }]);
     }
   });
 });

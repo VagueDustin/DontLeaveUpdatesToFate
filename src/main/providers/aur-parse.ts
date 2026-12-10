@@ -95,35 +95,47 @@ export function parseAurOutdated(text: string): AurUpdate[] {
   return rows;
 }
 
-/** A yes/no question, as both yay and the pacman it runs end one. */
-const YES_NO = /\[[Yy]\/[Nn]\]$/;
-/** yay's own input line (`==> `): a menu, the packages to exclude, or which provider to use. */
-const YAY_INPUT = /^==>$/;
-/** yay's source-key question, `:: Import? [Y/n]`, asked after it lists "PGP keys need importing". */
-const YAY_IMPORT = /^(::\s*)?Import\?\s*\[Y\/n\]$/;
+/**
+ * yay's source-key question, as yay 13.1.0 prints it (`OperationInfo`: `:: ` prefix). Matched without the
+ * prefix too: a stray "n" can only stop a run, never accept a key.
+ */
+const YAY_IMPORT = /^(::\s+)?Import\?\s*\[Y\/n\]$/;
 /** Any other question about a key, however it is worded. Broad on purpose: a false match only means "no". */
 const KEY_QUESTION = /\b(Open)?PGP\b|\bGPG\b|signing key|\bkey\s+(0x)?[0-9A-Fa-f]{8,}/i;
+/**
+ * yay's other yes/no questions during `-S`, each as yay 13.1.0 prints it (`ContinueTask`: `:: <text>
+ * [Y/n]`). Read from its source: make dependencies (preparer.go), after a diff (diff_menu.go,
+ * edit_menu.go), an architecture mismatch (sync.go).
+ */
+const YAY_QUESTION = /^::\s+(Remove make dependencies after install|Proceed with install|Try to build them anyway)\?\s*\[[Yy]\/[Nn]\]$/;
+/** yay's input line: `==> `, after the line that says what it reads (`GetInput`). */
+const YAY_INPUT = /^==>$/;
+/** The lines yay prints just before its input line: a menu, the packages to exclude, or a provider. */
+const YAY_INPUT_FOR = /^(==>\s+)?(\[N\]one \[A\]ll|Packages to exclude|Enter a number \(default=\d+\):)/;
 
 /**
- * Answer yay's questions in refuse mode, in place of `--noconfirm`.
+ * Answer yay's questions in signing-key refuse mode, in place of `--noconfirm`. Only that mode installs
+ * an answerer (`aurNeedsAnswers`): every other mode runs with `--noconfirm` and stdin closed.
  *
- * - A key import gets "n", and so does any question that mentions a key: the build then fails at
+ * - yay's `:: Import? [Y/n]`, and any question that mentions a key, gets "n": the build then fails at
  *   makepkg's signature check, before anything is installed.
- * - Every other yes/no question, and yay's `==>` input line, gets a bare newline: the default, the
- *   answer `--noconfirm` would give (yes to continuing, no to removing make dependencies, the first
- *   provider, no packages excluded).
- * - Output that does not end like a question gets null, so nothing is written: a stray newline would sit
- *   in the pipe and answer the next question, which could be the key import (whose default is yes).
- *
- * pacman is never asked anything here: `--ask` makes it non-interactive.
+ * - yay's own questions, recognised by their exact text, get a bare newline: the default, the answer
+ *   `--noconfirm` would give (no to removing make dependencies, yes to continuing). So does yay's `==>`
+ *   input line when the line before it is one yay prints for that input (the first provider, no
+ *   packages excluded, no menu entries).
+ * - Anything else gets null, so nothing is written. That includes pacman's questions: `--ask` makes
+ *   pacman answer itself, so it never reads, and a newline written for it would sit in the pipe until
+ *   yay's next read, which could be `Import? [Y/n]`, whose default is yes. An unrecognised question
+ *   waits for Cancel or the timeout instead, which accepts nothing.
  */
-export function aurAnswer(mode: SigningKeyPolicy): (tail: string, recent: string[]) => string | null {
-  return (tail) => {
+export function aurAnswer(): (tail: string, recent: string[]) => string | null {
+  return (tail, recent) => {
     const question = tail.trim();
-    if (YAY_INPUT.test(question)) return '\n';
-    if (!YES_NO.test(question)) return null;
-    if (mode === 'refuse' && (YAY_IMPORT.test(question) || KEY_QUESTION.test(question))) return 'n\n';
-    return '\n';
+    if (YAY_IMPORT.test(question) || (/\[[Yy]\/[Nn]\]:?$/.test(question) && KEY_QUESTION.test(question))) return 'n\n';
+    if (YAY_QUESTION.test(question)) return '\n';
+    const before = recent.at(-1)?.trim() ?? '';
+    if (YAY_INPUT.test(question) && YAY_INPUT_FOR.test(before)) return '\n';
+    return null;
   };
 }
 
@@ -132,18 +144,36 @@ export function aurAnswer(mode: SigningKeyPolicy): (tail: string, recent: string
 export interface AurSourceKey {
   /** The key as gpg or makepkg named it (16 hex digits). */
   id: string;
+  /** The full fingerprint, when the helper listed it before importing. */
+  fingerprint: string | null;
   /** The key's user id, when gpg showed one. */
   user: string;
-  /** The package being built when makepkg reported it, when known. */
+  /** The package that needs it, when the transcript says. */
   pkg: string | null;
+}
+
+/**
+ * The keys a helper lists before importing them, by fingerprint, with the package that wants each:
+ * paru `     <fingerprint> wanted by: <pkg>-<version>`, yay ` -> <fingerprint>, required by: <pkg>`.
+ */
+function listedSourceKeys(text: string): { fingerprint: string; pkg: string }[] {
+  const listed: { fingerprint: string; pkg: string }[] = [];
+  for (const match of text.matchAll(/^\s*(?:-> )?([0-9A-Fa-f]{40}),? (?:wanted|required) by: (\S+)\s*$/gm)) {
+    listed.push({ fingerprint: match[1]!.toUpperCase(), pkg: match[2]! });
+  }
+  return listed;
 }
 
 /** `gpg: key <id>: public key "<user>" imported`: a source key the helper imported into the user's keyring. */
 export function parseAurImportedSourceKeys(text: string): AurSourceKey[] {
   const keys: AurSourceKey[] = [];
+  const listed = listedSourceKeys(text);
   for (const match of text.matchAll(/^gpg: key ([0-9A-Fa-f]+): public key "(.*)" imported\s*$/gm)) {
     const id = match[1]!.toUpperCase();
-    if (!keys.some((key) => key.id === id)) keys.push({ id, user: match[2]!, pkg: null });
+    const found = listed.find((key) => key.fingerprint.endsWith(id));
+    if (!keys.some((key) => key.id === id)) {
+      keys.push({ id, fingerprint: found?.fingerprint ?? null, user: match[2]!, pkg: found?.pkg ?? null });
+    }
   }
   return keys;
 }
@@ -158,7 +188,7 @@ export function parseAurMissingSourceKeys(text: string): AurSourceKey[] {
     const missing = /FAILED \(unknown public key ([0-9A-Fa-f]+)\)/.exec(line);
     if (!missing) continue;
     const id = missing[1]!.toUpperCase();
-    if (!keys.some((key) => key.id === id)) keys.push({ id, user: '', pkg });
+    if (!keys.some((key) => key.id === id)) keys.push({ id, fingerprint: null, user: '', pkg });
   }
   return keys;
 }
@@ -169,9 +199,36 @@ export function parseAurMissingSourceKeys(text: string): AurSourceKey[] {
  * answer is pacman's default, yes (and `imported` is pacman-parse's reading); in refuse mode `--ask=64`
  * declined every one.
  */
-export function parseAurPacmanKeys(text: string, mode: SigningKeyPolicy): PacmanKeyQuestion[] {
-  const keys = parsePacmanKeyQuestions(text);
-  return mode === 'accept' ? keys : keys.map((key) => ({ ...key, answer: 'no', imported: false }));
+export function parseAurPacmanKeys(text: string, mode: SigningKeyPolicy): AurPacmanKey[] {
+  const repos = pacmanKeyRepositories(text);
+  return parsePacmanKeyQuestions(text).map((key) => ({
+    ...key,
+    ...(mode === 'accept' ? {} : { answer: 'no' as const, imported: false }),
+    repos: repos.get(key.id) ?? [],
+  }));
+}
+
+export interface AurPacmanKey extends PacmanKeyQuestion {
+  /** The repositories of the packages in the transaction that asked for the key (`extra`). */
+  repos: string[];
+}
+
+/**
+ * For each key pacman asked about, the repositories of the packages in that transaction: pacman's
+ * table (`Package (1) ...`, then `extra/cowsay  3.8.4-1 ...`) comes before its questions. pacman names
+ * no package in the question itself, so these are the candidates, usually one.
+ */
+function pacmanKeyRepositories(text: string): Map<string, string[]> {
+  const byKey = new Map<string, string[]>();
+  let repos: string[] = [];
+  for (const line of text.split('\n')) {
+    if (/^Package \(\d+\)/.test(line)) repos = [];
+    const row = /^([a-z0-9][a-z0-9._-]*)\/\S+\s+\S/.exec(line);
+    if (row && !repos.includes(row[1]!)) repos.push(row[1]!);
+    const question = /^:: Import PGP key ([0-9A-Fa-f]+)/.exec(line.trim());
+    if (question) byKey.set(question[1]!.toUpperCase(), [...repos]);
+  }
+  return byKey;
 }
 
 /** pacman's refusal after a declined key: nothing in that transaction was installed. */
