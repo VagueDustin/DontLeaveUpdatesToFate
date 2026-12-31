@@ -150,7 +150,7 @@ export function WindowBar({ wb }: { wb: Workbench }): JSX.Element {
       )}
 
       <button type="button" className="bar__icon" onClick={() => setShowSettings(true)} aria-label="Settings" title="Settings">
-        <Icon name="settings" size={15} />
+        <Icon name="settings" size={17} />
       </button>
 
       {os !== 'mac' && (

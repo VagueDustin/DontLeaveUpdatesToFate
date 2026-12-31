@@ -428,7 +428,7 @@
   color: var(--text-muted);
   cursor: pointer;
 }
-.bar__icon:hover { background: color-mix(in oklab, var(--ink) 9%, transparent); color: var(--text-primary); }
+.bar__icon:hover { color: var(--text-primary); }
 .bar__win {
   display: inline-flex;
   align-self: stretch;
