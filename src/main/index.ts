@@ -10,7 +10,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { PRODUCT_NAME, PRODUCT_SLUG, footerLine } from '../shared/brand.js';
 import { SURFACE_BASE } from '../shared/brand-tokens.js';
 import { IPC, type ExportOutcome } from '../shared/ipc.js';

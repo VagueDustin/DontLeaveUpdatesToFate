@@ -709,6 +709,17 @@ None of it is speculative hardening; each fix has a specific thing that went wro
 
 ---
 
+### 1.9.1: 2026-12-30
+
+**A settings icon that looks like settings.** The old one was a ring with six loose strokes around it,
+which read as a star. It is now a closed gear with six broad teeth, drawn slightly larger in the title
+bar. Pointing at it brightens the gear and no longer puts a glow behind it.
+
+**Patched build tools.** `tar`, `minimatch` and `semver`, which `electron-builder` and other build tools
+bring in, had published security advisories. All of them now resolve to patched versions, using
+overrides in `package.json` where the tools still ask for older ones. They are used to build the app and
+are not part of it, so installed copies of 1.9.0 did not contain them.
+
 ### 1.9.0: 2026-12-09
 
 **The Linux app: Fedora, Arch and CachyOS.**
